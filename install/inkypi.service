@@ -8,13 +8,20 @@ User=root
 RuntimeDirectory=inkypi
 WorkingDirectory=/run/inkypi
 ExecStart=/usr/local/bin/inkypi run
-Restart=on-failure
-RestartSec=60
+Restart=always
+RestartSec=30
+# The app pings systemd while its refresh loop is healthy; a hung render or
+# display driver stops the pings and systemd restarts the service.
+WatchdogSec=300
+# 'all' so the pings are accepted even if the launcher runs Python as a child process.
+NotifyAccess=all
 KillSignal=SIGINT
 StandardOutput=journal
 StandardError=journal
 CPUQuota=40%
-MemoryMax=200M
+# Headless Chromium renders need headroom; MemoryHigh reclaims before MemoryMax kills.
+MemoryHigh=250M
+MemoryMax=400M
 
 [Install]
 WantedBy=multi-user.target

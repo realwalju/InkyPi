@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Playlists</title>
+    <title>Schedule</title>
     <script>
         (function() {
             const theme = localStorage.getItem('inkypi-theme') ||
@@ -13,513 +13,742 @@
             }
         })();
     </script>
-    <link rel= "stylesheet" type= "text/css" href= "{{ url_for('static',filename='styles/main.css') }}">
+    <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='styles/main.css') }}">
     <script src="{{ url_for('static', filename='scripts/dark_mode.js') }}"></script>
     <script src="{{ url_for('static', filename='scripts/response_modal.js') }}"></script>
     <script src="{{ url_for('static', filename='scripts/refresh_settings_manager.js') }}"></script>
-    <style>
-        /* Plugin Instance Thumbnail */
-        .plugin-thumbnail-container {
-            position: relative;
-            cursor: pointer;
-            margin-left: 8px;
-        }
-
-        .plugin-thumbnail {
-            width: 40px;
-            height: 40px;
-            object-fit: cover;
-            border: 2px solid var(--border-color);
-            border-radius: 4px;
-            transition: transform 0.2s ease, border-color 0.2s ease;
-        }
-
-        .plugin-thumbnail:hover {
-            transform: scale(1.1);
-            border-color: var(--accent-primary);
-        }
-
-        /* Thumbnail Preview Modal */
-        .thumbnail-preview-modal {
-            display: none;
-            position: fixed;
-            z-index: 1001;
-            left: 0;
-            top: 0;
-            width: 100%;
-            height: 100%;
-            background-color: var(--modal-overlay);
-            backdrop-filter: blur(3px);
-        }
-
-        .thumbnail-preview-content {
-            position: relative;
-            margin: 5% auto;
-            padding: 20px;
-            width: 90%;
-            max-width: 800px;
-            background-color: var(--modal-bg);
-            border-radius: 12px;
-            box-shadow: 0 4px 20px var(--shadow-medium);
-        }
-
-        .thumbnail-preview-content img {
-            width: 100%;
-            height: auto;
-            border-radius: 8px;
-        }
-
-        .thumbnail-preview-close {
-            position: absolute;
-            top: 10px;
-            right: 20px;
-            font-size: 35px;
-            font-weight: bold;
-            color: var(--close-btn-color);
-            cursor: pointer;
-            transition: color 0.3s ease;
-        }
-
-        .thumbnail-preview-close:hover,
-        .thumbnail-preview-close:focus {
-            color: var(--close-btn-hover);
-        }
-
-        .thumbnail-preview-info {
-            margin-top: 10px;
-            padding: 10px;
-            background-color: var(--bg-primary);
-            border-radius: 6px;
-            color: var(--text-secondary);
-            font-size: 14px;
-        }
-    </style>
-    <script>
-        async function deletePluginInstance(playlistName, pluginId, pluginInstance) {
-            try {
-                const response = await fetch("{{ url_for('plugin.delete_plugin_instance') }}", {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        playlist_name: playlistName,
-                        plugin_id: pluginId,
-                        plugin_instance: pluginInstance
-                    })
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    showResponseModal('failure', `Error!  ${result.error}`);
-                }
-            } catch (error) {
-                console.error('Error:', error);
-                alert('An error occurred while processing your request.');
-            }
-        }
-
-        function showThumbnailPreview(playlistName, pluginId, pluginName, instanceName) {
-            const modal = document.getElementById('thumbnailPreviewModal');
-            const img = document.getElementById('thumbnailPreviewImage');
-            const info = document.getElementById('thumbnailPreviewInfo');
-
-            const imageUrl = `/plugin_instance_image/${encodeURIComponent(playlistName)}/${encodeURIComponent(pluginId)}/${encodeURIComponent(instanceName)}`;
-            img.src = imageUrl;
-            info.textContent = `Plugin: ${pluginName} | Instance: ${instanceName}`;
-            modal.style.display = 'block';
-        }
-
-        function closeThumbnailPreview() {
-            const modal = document.getElementById('thumbnailPreviewModal');
-            modal.style.display = 'none';
-        }
-
-        // Close modal when clicking outside the image
-        window.onclick = function(event) {
-            const thumbnailModal = document.getElementById('thumbnailPreviewModal');
-            const refreshModal = document.getElementById('refreshSettingsModal');
-            if (event.target === thumbnailModal) {
-                closeThumbnailPreview();
-            }
-            if (event.target === refreshModal) {
-                closeRefreshModal();
-            }
-        }
-
-        async function displayPluginInstance(playlistName, pluginId, pluginInstance) {
-            const loadingIndicator = document.getElementById(pluginInstance)?.querySelector('.loading-indicator');
-            loadingIndicator.style.display = 'block';
-            try {
-                const response = await fetch("{{ url_for('plugin.display_plugin_instance') }}", {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        playlist_name: playlistName,
-                        plugin_id: pluginId,
-                        plugin_instance: pluginInstance
-                    })
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    showResponseModal('failure', `Error!  ${result.error}`);
-                }
-            } catch (error) {
-                console.error('Error:', error);
-                alert('An error occurred while processing your request.');
-            } finally {
-                // Hide loading indicator after the action is complete
-                loadingIndicator.style.display = 'none';
-            }
-        }
-
-        // Open modal for **creating** a new playlist
-        function openCreateModal() {
-            document.getElementById("modalTitle").textContent = "New Playlist";
-            document.getElementById("playlist_name").value = "";
-            document.getElementById("editingPlaylistName").value = ""; // Empty value means it's new
-            document.getElementById("start_time").value = "00:00";
-            document.getElementById("end_time").value = "24:00";
-
-            document.getElementById("saveButton").setAttribute("onclick", "createPlaylist()");
-            document.getElementById("deleteButton").classList.add("hidden"); // Hide delete button
-
-            document.getElementById("playlistModal").style.display = "block";
-        }
-
-        // Open modal for **editing** an existing playlist
-        function openEditModal(playlistName, startTime, endTime) {
-            document.getElementById("modalTitle").textContent = "Update Playlist";
-            document.getElementById("playlist_name").value = playlistName;
-            document.getElementById("editingPlaylistName").value = playlistName;
-            document.getElementById("start_time").value = startTime;
-            document.getElementById("end_time").value = endTime;
-
-            document.getElementById("saveButton").setAttribute("onclick", "updatePlaylist()");
-            document.getElementById("deleteButton").classList.remove("hidden"); // Show delete button
-
-            document.getElementById("playlistModal").style.display = "block";
-        }
-
-        function openModal() {
-            const modal = document.getElementById('playlistModal');
-            modal.style.display = 'block';
-        }
-
-        function closeModal() {
-            const modal = document.getElementById('playlistModal');
-            modal.style.display = 'none';
-        }
-
-        async function createPlaylist() {
-            let playlistName = document.getElementById("playlist_name").value.trim();
-            let startTime = document.getElementById("start_time").value;
-            let endTime = document.getElementById("end_time").value;
-
-            try {
-                const response = await fetch("{{ url_for('playlist.create_playlist') }}", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({ playlist_name: playlistName, start_time: startTime, end_time: endTime })
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    closeModal(); // Close the modal on success
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    showResponseModal('failure', `Error!  ${result.error}`);
-                }
-            } catch (error) {
-                console.error("Error:", error);
-                alert('An error occurred while processing your request.');
-            }
-        }
-
-        async function updatePlaylist() {
-            let oldName = document.getElementById("editingPlaylistName").value;
-            let newName = document.getElementById("playlist_name").value;
-            let startTime = document.getElementById("start_time").value;
-            let endTime = document.getElementById("end_time").value;
-
-            try {
-                const response = await fetch("{{ url_for('playlist.update_playlist', playlist_name='') }}" + oldName, {
-                    method: "PUT",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({ new_name: newName, start_time: startTime, end_time: endTime })
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    closeModal(); // Close the modal after success
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    showResponseModal('failure', `Error!  ${result.error}`);
-                }
-            } catch (error) {
-                console.error("Error:", error);
-                alert('An error occurred while processing your request.');
-            }
-        }
-
-        async function deletePlaylist() {
-            let name = document.getElementById("editingPlaylistName").value;
-            try {
-                const response = await fetch("{{ url_for('playlist.delete_playlist', playlist_name='') }}" + name, {
-                    method: "DELETE",
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    closeModal(); // Close the modal after success
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    showResponseModal('failure', `Error!  ${result.error}`);
-                }
-            } catch (error) {
-                console.error("Error:", error);
-                alert('An error occurred while processing your request.');
-            }
-        }
-
-        function populateTimeOptions() {
-            let startSelect = document.getElementById("start_time");
-            let endSelect = document.getElementById("end_time");
-
-            startSelect.innerHTML = "";
-            endSelect.innerHTML = "";
-
-            for (let hour = 0; hour < 24; hour++) { // 24-hour format (0-23)
-                for (let minutes of [0, 15, 30, 45]) {
-                    let time = hour.toString().padStart(2, '0') + ":" + minutes.toString().padStart(2, '0');
-                    startSelect.innerHTML += `<option value="${time}">${time}</option>`;
-                    endSelect.innerHTML += `<option value="${time}">${time}</option>`;
-                }
-            }
-            startSelect.innerHTML += `<option value="24:00">24:00</option>`;
-            endSelect.innerHTML += `<option value="24:00">24:00</option>`;
-        }
-
-        document.addEventListener("DOMContentLoaded", populateTimeOptions);
-
-        window.addEventListener("load", function () {
-            let storedMessage = sessionStorage.getItem("storedMessage");
-            if (storedMessage) {
-                let { type, text } = JSON.parse(storedMessage);
-                showResponseModal(type, text);
-                sessionStorage.removeItem("storedMessage"); // Clear stored message after displaying
-            }
-
-            // Add event listeners for refresh settings buttons
-            document.querySelectorAll('.refresh-settings-btn').forEach(button => {
-                button.addEventListener('click', function() {
-                    const playlistName = this.dataset.playlist;
-                    const pluginId = this.dataset.pluginId;
-                    const instanceName = this.dataset.instance;
-                    const refreshSettings = JSON.parse(this.dataset.refresh);
-                    openRefreshModal(playlistName, pluginId, instanceName, refreshSettings);
-                });
-            });
-        });
-
-        // Global variables to track the plugin being edited
-        let currentEditPlaylist = '';
-        let currentEditPluginId = '';
-        let currentEditInstance = '';
-
-        // Initialize refresh settings manager
-        const playlistRefreshManager = createRefreshSettingsManager('refreshSettingsModal', 'modal');
-
-        // Function to open refresh settings modal from playlist view
-        function openRefreshModal(playlistName, pluginId, instanceName, refreshSettings) {
-            currentEditPlaylist = playlistName;
-            currentEditPluginId = pluginId;
-            currentEditInstance = instanceName;
-
-            playlistRefreshManager.open({ refreshSettings });
-        }
-
-        function closeRefreshModal() {
-            playlistRefreshManager.close();
-        }
-
-        async function saveRefreshSettings() {
-            await playlistRefreshManager.submit(async (formData) => {
-                const data = new FormData();
-                data.append('plugin_id', currentEditPluginId);
-                data.append('refresh_settings', JSON.stringify(formData));
-
-                const response = await fetch("{{ url_for('plugin.update_plugin_instance', instance_name='') }}" + currentEditInstance, {
-                    method: 'PUT',
-                    body: data
-                });
-
-                const result = await response.json();
-                if (response.ok) {
-                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: `Success! ${result.message}` }));
-                    location.reload();
-                } else {
-                    throw new Error(result.error || 'Failed to update refresh settings');
-                }
-            });
-        }
-    </script>
 </head>
 <body>
-    <div class="frame">
-        <!-- Back Button -->
-        <button onclick="history.back()" class="back-button">← Back</button>
-        <!-- Settings Header -->
-        <div class="app-header">
-            <div class="header-content">
-                <div class="title-container">
-                    <img src="{{ url_for('static', filename='icons/playlist.png') }}" alt="playlist icon" class="app-icon">
-                    <h1 class="app-title">Playlists</h1>
-                </div>
-                <button class="header-button" onclick="openCreateModal()">New Playlist</button>
+<div class="frame schedule-page">
+    <a href="{{ url_for('main.main_page') }}" class="back-button">← Home</a>
+    <div class="app-header">
+        <div class="header-content">
+            <div class="title-container">
+                <img src="{{ url_for('static', filename='icons/playlist.png') }}" alt="" class="app-icon">
+                <h1 class="app-title">Schedule</h1>
+            </div>
+            <button type="button" class="header-button" id="newSceneButton">+ New scene</button>
+        </div>
+    </div>
+    <div class="separator"></div>
+
+    <!-- What the frame shows now -->
+    <section class="sched-card now-card" aria-label="On the frame now">
+        {% if image_version %}
+        <img class="now-thumb" src="{{ url_for('static', filename='images/current_image.png') }}?v={{ image_version }}" alt="Current picture on the frame">
+        {% endif %}
+        <div class="now-body">
+            <div class="sched-eyebrow">On the frame</div>
+            <div class="now-title">{{ showing }}</div>
+            {% if status %}<div class="now-status">{{ status }}</div>{% endif %}
+            <div class="now-controls">
+                <button type="button" class="pill-button" id="nextSlideButton" {% if not active_scene %}disabled{% endif %}>Next slide ›</button>
+                <label class="cycle-control">
+                    <span>Change slides every</span>
+                    <select id="cycleSelect" class="form-input">
+                        {% for minutes, label in cycle_choices %}
+                        <option value="{{ minutes }}" {% if minutes == cycle_minutes %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
             </div>
         </div>
-        <div class="separator"></div>
+    </section>
 
-        <!-- Playlists Container -->
-        <div class="playlist-list">
-            {% for playlist in playlist_config.playlists %}
-            <div class="playlist-item {% if playlist.name == playlist_config.active_playlist %}active{% endif %}">
-                    <div class="playlist-header">
-                        <span class="playlist-title">{{ playlist.name }}</span>
-                        <button class="edit-button" onclick="openEditModal('{{ playlist.name }}', '{{ playlist.start_time }}','{{ playlist.end_time }}')"><img src="{{ url_for('static', filename='icons/settings.png') }}" alt="edit playlist" class="action-icon"></button>
-                    </div>
-                    <!-- Plugin List -->
-                    <div class="plugin-list">
-                        {% for plugin_instance in playlist.plugins %}
-                        <div class="plugin-item">
-                            <div class="plugin-info" id="{{plugin_instance.name}}">
-                                <img src="{{ url_for('plugin.image', plugin_id=plugin_instance.plugin_id, filename='icon.png') }}" alt="Plugin Icon" class="plugin-icon">
-                                <span class="plugin-instance">{{ plugin_instance.name }}</span>
-
-                                <!-- Thumbnail preview - only show if image has been generated -->
-                                {% if plugin_instance.latest_refresh_time %}
-                                <div class="plugin-thumbnail-container" onclick="showThumbnailPreview('{{ playlist.name }}', '{{ plugin_instance.plugin_id }}', '{{ plugins.get(plugin_instance.plugin_id, {}).display_name or plugin_instance.plugin_id }}','{{ plugin_instance.name }}')">
-                                    <img
-                                        src="{{ url_for('plugin.plugin_instance_image', playlist_name=playlist.name, plugin_id=plugin_instance.plugin_id, instance_name=plugin_instance.name) }}"
-                                        alt="Preview"
-                                        class="plugin-thumbnail"
-                                        title="Click to view full size"
-                                        onerror="this.parentElement.style.display='none';"
-                                    >
-                                </div>
-                                {% endif %}
-
-                                <!-- Check if the current plugin is the one being displayed -->
-                                {% if playlist.name == refresh_info.playlist and plugin_instance.name == refresh_info.plugin_instance %}
-                                <span class="displayed-now">Displayed Now</span>
-                                {% endif %}
-                                <div id="loadingIndicator" class="loading-indicator small left-align"></div>
-
-                            </div>
-                            <div class="plugin-actions">
-                                {% if plugin_instance.latest_refresh_time %}
-                                    {% set refresh_time = plugin_instance.latest_refresh_time | format_relative_time %}
-                                    <span class="latest-refresh" title="{{plugin_instance.latest_refresh_time}}">
-                                        Refreshed {{ refresh_time }}
-                                    </span>
-                                {% endif %}
-
-                                <a href="{{ url_for('plugin.plugin_page', plugin_id=plugin_instance.plugin_id) }}?instance={{ plugin_instance.name }}" class="edit-button">
-                                    <img src="{{ url_for('static', filename='icons/edit.png') }}" alt="edit plugin" class="action-icon">
-                                </a>
-                                <button class="edit-button refresh-settings-btn"
-                                        title="Edit Refresh Settings"
-                                        data-playlist="{{ playlist.name }}"
-                                        data-plugin-id="{{ plugin_instance.plugin_id }}"
-                                        data-instance="{{ plugin_instance.name }}"
-                                        data-refresh='{{ plugin_instance.refresh | tojson }}'>
-                                    <img src="{{ url_for('static', filename='icons/clock.svg') }}" alt="refresh settings" class="action-icon">
-                                </button>
-                                <button class="edit-button" title="Display Now" onclick="displayPluginInstance('{{ playlist.name }}', '{{ plugin_instance.plugin_id }}','{{ plugin_instance.name }}')">
-                                    <img src="{{ url_for('static', filename='icons/display.png') }}" alt="display now" class="action-icon">
-                                </button>
-                                <button class="delete-button" title="Delete Plugin Instance" onclick="deletePluginInstance('{{ playlist.name }}', '{{ plugin_instance.plugin_id }}','{{ plugin_instance.name }}')">
-                                    <img src="{{ url_for('static', filename='icons/remove.png') }}" alt="delete plugin" class="action-icon">
-                                </button>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    </div>
+    <!-- Week timeline -->
+    <section class="sched-card" aria-labelledby="timelineHeading">
+        <div class="timeline-head">
+            <h2 class="sched-heading" id="timelineHeading">When each scene shows</h2>
+            <div class="day-tabs" role="tablist" aria-label="Day of the week">
+                {% for name in weekday_names %}
+                <button type="button" class="day-tab{% if loop.index0 == today %} is-today is-selected{% endif %}" data-day="{{ loop.index0 }}"
+                        role="tab" aria-selected="{{ 'true' if loop.index0 == today else 'false' }}" title="{{ name }}">{{ name[:2] }}</button>
+                {% endfor %}
             </div>
+        </div>
+        <div class="timeline-wrap">
+            <div class="timeline" id="timeline"></div>
+            <div class="timeline-now" id="timelineNow" hidden></div>
+        </div>
+        <div class="timeline-quiet" id="timelineQuiet" {% if not quiet_segments %}hidden{% endif %}></div>
+        <div class="timeline-scale" aria-hidden="true">
+            {% if time_format == "24h" %}<span>00</span><span>06</span><span>12</span><span>18</span><span>24</span>
+            {% else %}<span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span>{% endif %}
+        </div>
+        <p class="sched-hint">
+            When scenes overlap, the shorter one wins.
+            {% if quiet_segments %}<span class="quiet-key"></span> Quiet hours: no automatic changes.{% endif %}
+        </p>
+    </section>
+
+    <!-- Scenes -->
+    {% for scene in scenes %}
+    <section class="sched-card scene-card{% if scene.active %} is-active{% endif %}{% if not scene.enabled %} is-off{% endif %}"
+             id="scene-{{ loop.index0 }}" data-scene="{{ scene.name }}" data-start="{{ scene.start_time }}"
+             data-end="{{ scene.end_time }}" data-all-day="{{ 'true' if scene.all_day else 'false' }}"
+             data-days='{{ scene.days | tojson }}' data-slide-count="{{ scene.slides | length }}">
+        <header class="scene-head">
+            <span class="scene-dot scene-color-{{ scene.color }}" aria-hidden="true"></span>
+            <div class="scene-titles">
+                <h2 class="scene-name">{{ scene.name }}{% if scene.active %} <span class="badge badge-live">On now</span>{% endif %}</h2>
+                <div class="scene-summary">{{ scene.summary }}</div>
+            </div>
+            <label class="switch" title="Switch this scene on or off">
+                <input type="checkbox" class="scene-toggle" {% if scene.enabled %}checked{% endif %} aria-label="Show {{ scene.name }} on schedule">
+                <span class="switch-track"></span>
+            </label>
+            <button type="button" class="text-button scene-edit" aria-label="Edit {{ scene.name }}">Edit</button>
+        </header>
+        {% if scene.note %}<p class="scene-note">{{ scene.note }}</p>{% endif %}
+
+        <ol class="slide-list">
+            {% for slide in scene.slides %}
+            <li class="slide-row{% if not slide.enabled %} is-paused{% endif %}{% if slide.on_screen %} is-on-screen{% endif %}"
+                data-plugin-id="{{ slide.plugin_id }}" data-name="{{ slide.name }}" data-plugin-name="{{ slide.plugin_name }}"
+                data-refresh='{{ slide.refresh | tojson }}'
+                data-edit-url="{{ url_for('plugin.plugin_page', plugin_id=slide.plugin_id) }}?instance={{ slide.name | urlencode }}">
+                <button type="button" class="drag-handle" aria-label="Drag to reorder {{ slide.name }}" title="Drag to reorder">
+                    <span aria-hidden="true">⋮⋮</span>
+                </button>
+                {% set icon_url = url_for('plugin.image', plugin_id=slide.plugin_id, filename='icon.png') %}
+                {% if slide.has_image %}
+                <img class="slide-thumb" alt="" loading="lazy" data-fallback="{{ icon_url }}"
+                     src="{{ url_for('plugin.plugin_instance_image', playlist_name=scene.name, plugin_id=slide.plugin_id, instance_name=slide.name) }}"
+                     onerror="this.onerror=null; this.src=this.dataset.fallback; this.classList.add('is-icon');">
+                {% else %}
+                <img class="slide-thumb is-icon" alt="" src="{{ icon_url }}">
+                {% endif %}
+                <button type="button" class="slide-text slide-menu" aria-label="Options for {{ slide.name }}">
+                    <span class="slide-title">{{ slide.name }}
+                        {% if slide.on_screen %}<span class="badge">On screen</span>{% endif %}
+                        {% if not slide.enabled %}<span class="badge badge-muted">Paused</span>{% endif %}
+                        {% if not slide.installed %}<span class="badge badge-warn">Plugin missing</span>{% endif %}
+                        {% if slide.error %}<span class="badge badge-warn">Not updating</span>{% endif %}
+                    </span>
+                    <span class="slide-sub">{{ slide.plugin_name }} · {{ slide.refresh_text }}{% if slide.updated %} · updated {{ slide.updated }}{% endif %}</span>
+                    {% if slide.error %}<span class="slide-error" title="{{ slide.error }}">Last try failed: {{ slide.error }}</span>{% endif %}
+                </button>
+                <label class="switch switch-small" title="Pause or resume this slide">
+                    <input type="checkbox" class="slide-toggle" {% if slide.enabled %}checked{% endif %} aria-label="Include {{ slide.name }} in the rotation">
+                    <span class="switch-track"></span>
+                </label>
+                <button type="button" class="more-button slide-menu" aria-label="More options for {{ slide.name }}">⋯</button>
+            </li>
+            {% endfor %}
+        </ol>
+        <button type="button" class="add-slide-button" aria-label="Add a slide to {{ scene.name }}">+ Add slide</button>
+    </section>
+    {% else %}
+    <section class="sched-card empty-state">
+        <p>No scenes yet. A scene is a set of slides the frame rotates through, such as "Morning" or "Weekend".</p>
+        <button type="button" class="action-button compact" id="firstSceneButton">Create a scene</button>
+    </section>
+    {% endfor %}
+</div>
+
+<!-- New / edit scene -->
+<div id="sceneModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="sceneModalTitle">
+    <div class="modal-content sheet">
+        <span class="close-button" data-close>×</span>
+        <h2 id="sceneModalTitle">New scene</h2>
+        <form id="sceneForm" class="sheet-form" onsubmit="return false;">
+            <label class="field">
+                <span class="field-label">Name</span>
+                <input type="text" id="sceneName" class="form-input" maxlength="40" placeholder="Morning, Weekend, Night…" required>
+            </label>
+            <label class="check-row">
+                <input type="checkbox" id="sceneAllDay"> All day
+            </label>
+            <div class="time-row" id="sceneTimes">
+                <label class="field">
+                    <span class="field-label">From</span>
+                    <input type="time" id="sceneStart" class="form-input" step="300" value="07:00">
+                </label>
+                <label class="field">
+                    <span class="field-label">Until</span>
+                    <input type="time" id="sceneEnd" class="form-input" step="300" value="09:00">
+                </label>
+            </div>
+            <p class="field-hint" id="sceneWrapHint" hidden>Ends the next morning.</p>
+            <div class="field">
+                <span class="field-label">On these days</span>
+                <div class="day-chips" id="sceneDays">
+                    {% for name in weekday_names %}
+                    <label class="chip"><input type="checkbox" value="{{ loop.index0 }}" checked><span>{{ name }}</span></label>
+                    {% endfor %}
+                </div>
+                <div class="chip-presets">
+                    <button type="button" class="text-button" data-days="0,1,2,3,4,5,6">Every day</button>
+                    <button type="button" class="text-button" data-days="0,1,2,3,4">Weekdays</button>
+                    <button type="button" class="text-button" data-days="5,6">Weekends</button>
+                </div>
+            </div>
+        </form>
+        <div class="buttons-container">
+            <button type="button" class="action-button" id="sceneSave">Save</button>
+            <button type="button" class="action-button warn hidden" id="sceneDelete">Delete</button>
+        </div>
+    </div>
+</div>
+
+<!-- Pick a plugin to add -->
+<div id="addSlideModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="addSlideTitle">
+    <div class="modal-content sheet wide">
+        <span class="close-button" data-close>×</span>
+        <h2 id="addSlideTitle">Add a slide</h2>
+        <p class="sheet-intro">Pick what to show. You'll set it up on the next page.</p>
+        <div class="plugin-picker" id="pluginPicker">
+            {% for plugin in plugins %}
+            <a class="picker-item" data-base-url="{{ url_for('plugin.plugin_page', plugin_id=plugin.id) }}" href="{{ url_for('plugin.plugin_page', plugin_id=plugin.id) }}">
+                <img src="{{ url_for('plugin.image', plugin_id=plugin.id, filename='icon.png') }}" alt="">
+                <span>{{ plugin.display_name }}</span>
+            </a>
             {% endfor %}
         </div>
     </div>
+</div>
 
-    <!-- Schedule Configuration Modal -->
-    <div id="playlistModal" class="modal">
-        <div class="modal-content">
-            <span class="close-button" onclick="closeModal()">×</span>
-            <h2 id="modalTitle">New Playlist</h2>
-            <div class="separator"></div>
-            <form id="scheduleForm" class="settings-form">
-                <input type="hidden" id="editingPlaylistName" value="">  <!-- Track existing playlist -->
-
-                <div class="form-group">
-                    <label for="playlist_name" class="form-label">Playlist Name:</label>
-                    <input type="text" id="playlist_name" name="playlist_name" placeholder="Type something..." required class="form-input">
-                </div>
-                <div class="form-group">
-                    <label for="start_time" class="form-label">Display from </label>
-                    <select id="start_time" name="start_time" class="form-input"></select>
-                    <span> - </span>
-                    <select id="end_time" name="end_time" class="form-input"></select>
-                </div>
-            </form>
-            <div class="buttons-container">
-                <button type="button" class="action-button" id="saveButton">Save</button>
-                <button type="button" class="action-button warn hidden" id="deleteButton" onclick="deletePlaylist()">Delete</button>
+<!-- Slide actions -->
+<div id="slideModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="slideModalTitle">
+    <div class="modal-content sheet">
+        <span class="close-button" data-close>×</span>
+        <h2 id="slideModalTitle">Slide</h2>
+        <p class="sheet-intro" id="slideModalSub"></p>
+        <div class="action-list">
+            <button type="button" data-action="show">Show on the frame now</button>
+            <button type="button" data-action="edit">Change what it shows</button>
+            <button type="button" data-action="frequency">How often it gets new content</button>
+            <button type="button" data-action="rename">Rename</button>
+            <button type="button" data-action="move">Move to another scene</button>
+            <button type="button" data-action="copy">Copy to a scene</button>
+            <div class="action-pair">
+                <button type="button" data-action="up">↑ Move up</button>
+                <button type="button" data-action="down">↓ Move down</button>
             </div>
+            <button type="button" data-action="remove" class="danger">Remove slide</button>
         </div>
     </div>
+</div>
 
-    <!-- Refresh Settings Modal -->
-    <div id="refreshSettingsModal" class="modal">
-        <div class="modal-content">
-            <span class="close-button" onclick="closeRefreshModal()">×</span>
-            <h2>Refresh Settings</h2>
-            <div class="separator"></div>
-            <form id="refreshSettingsForm" class="settings-form">
-                {% set prefix = "modal" %}
-                {% include 'refresh_settings_form.html' %}
-            </form>
-            <div class="buttons-container">
-                <button type="button" class="action-button" onclick="saveRefreshSettings()">Save</button>
-            </div>
+<!-- How often a slide gets new content -->
+<div id="refreshSettingsModal" class="modal" role="dialog" aria-modal="true">
+    <div class="modal-content sheet">
+        <span class="close-button" data-close>×</span>
+        <h2>How often it gets new content</h2>
+        <p class="sheet-intro">Between updates the frame reuses the last picture, which saves API calls.</p>
+        <form id="refreshSettingsForm" class="settings-form" onsubmit="return false;">
+            {% set prefix = "modal" %}
+            {% include 'refresh_settings_form.html' %}
+        </form>
+        <div class="buttons-container">
+            <button type="button" class="action-button" id="refreshSave">Save</button>
         </div>
     </div>
+</div>
 
-    <!-- Success/Error Modal -->
-    {% include 'response_modal.html' %}
-
-    <!-- Thumbnail Preview Modal -->
-    <div id="thumbnailPreviewModal" class="thumbnail-preview-modal">
-        <div class="thumbnail-preview-content">
-            <span class="thumbnail-preview-close" onclick="closeThumbnailPreview()">×</span>
-            <img id="thumbnailPreviewImage" src="" alt="Plugin Instance Preview">
-            <div class="thumbnail-preview-info" id="thumbnailPreviewInfo"></div>
+<!-- Small prompt: rename, choose a scene -->
+<div id="dialogModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+    <div class="modal-content sheet">
+        <span class="close-button" data-close>×</span>
+        <h2 id="dialogTitle"></h2>
+        <form id="dialogForm" class="sheet-form" onsubmit="return false;">
+            <div id="dialogBody"></div>
+        </form>
+        <div class="buttons-container">
+            <button type="button" class="action-button" id="dialogConfirm">OK</button>
         </div>
     </div>
+</div>
+
+{% include 'response_modal.html' %}
+
+<script type="application/json" id="scheduleData">{{ {
+    "timelines": timelines,
+    "quiet": quiet_segments,
+    "today": today,
+    "nowMinute": now_minute,
+    "scenes": scenes | map(attribute="name") | list,
+    "urls": {
+        "create": url_for('playlist.create_playlist'),
+        "update": url_for('playlist.update_playlist', playlist_name='__NAME__'),
+        "remove": url_for('playlist.delete_playlist', playlist_name='__NAME__'),
+        "toggleScene": url_for('playlist.toggle_playlist'),
+        "reorder": url_for('playlist.reorder_playlist'),
+        "toggleSlide": url_for('playlist.toggle_slide'),
+        "rename": url_for('playlist.rename_slide'),
+        "move": url_for('playlist.move_slide'),
+        "next": url_for('playlist.show_next_slide'),
+        "cycle": url_for('playlist.set_cycle_interval'),
+        "display": url_for('plugin.display_plugin_instance'),
+        "deleteSlide": url_for('plugin.delete_plugin_instance'),
+        "updateSlide": url_for('plugin.update_plugin_instance', instance_name='__NAME__')
+    }
+} | tojson }}</script>
+<script>
+(function () {
+    const DATA = JSON.parse(document.getElementById('scheduleData').textContent);
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const withName = (template, name) => template.replace('__NAME__', encodeURIComponent(name));
+
+    // ------------------------------------------------------------ requests
+
+    async function request(url, options = {}) {
+        const response = await fetch(url, options);
+        let result = {};
+        try { result = await response.json(); } catch (e) { /* not JSON */ }
+        if (!response.ok || result.success === false) {
+            throw new Error(result.error || result.message || `Something went wrong (${response.status})`);
+        }
+        return result;
+    }
+
+    function send(url, body, method = 'POST') {
+        return request(url, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+    }
+
+    function reloadWith(message) {
+        sessionStorage.setItem('storedMessage', JSON.stringify({ type: 'success', text: message }));
+        sessionStorage.setItem('scheduleScroll', String(window.scrollY));
+        location.reload();
+    }
+
+    function fail(error) {
+        showResponseModal('failure', error.message || String(error));
+    }
+
+    async function busy(button, label, work) {
+        const original = button ? button.textContent : null;
+        if (button) { button.disabled = true; button.textContent = label; }
+        try {
+            await work();
+        } catch (error) {
+            fail(error);
+        } finally {
+            if (button) { button.disabled = false; button.textContent = original; }
+        }
+    }
+
+    // ------------------------------------------------------------ modals
+
+    function openModal(id) {
+        const modal = document.getElementById(id);
+        modal.style.display = 'block';
+        const field = modal.querySelector('input:not([type=checkbox]):not([type=radio]), select');
+        if (field) setTimeout(() => field.focus(), 50);
+    }
+
+    function closeModal(modal) {
+        (typeof modal === 'string' ? document.getElementById(modal) : modal).style.display = 'none';
+    }
+
+    $$('.modal').forEach(modal => {
+        modal.addEventListener('click', event => {
+            if (event.target === modal || event.target.hasAttribute('data-close')) closeModal(modal);
+        });
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') $$('.modal').forEach(m => { if (m.style.display === 'block') closeModal(m); });
+    });
+
+    let dialogAction = null;
+    function dialog(title, body, confirmText, action) {
+        $('#dialogTitle').textContent = title;
+        const container = $('#dialogBody');
+        container.replaceChildren(body);
+        $('#dialogConfirm').textContent = confirmText;
+        dialogAction = action;
+        openModal('dialogModal');
+    }
+    async function confirmDialog() {
+        // Enter in the form can fire again while the first request is still running.
+        if (!dialogAction || $('#dialogConfirm').disabled) return;
+        await busy($('#dialogConfirm'), 'Saving…', dialogAction);
+    }
+    $('#dialogConfirm').addEventListener('click', confirmDialog);
+    $('#dialogForm').addEventListener('submit', confirmDialog);
+
+    function field(labelText, control) {
+        const label = document.createElement('label');
+        label.className = 'field';
+        const span = document.createElement('span');
+        span.className = 'field-label';
+        span.textContent = labelText;
+        label.append(span, control);
+        return label;
+    }
+
+    function sceneSelect(exclude) {
+        const select = document.createElement('select');
+        select.className = 'form-input';
+        DATA.scenes.filter(name => name !== exclude).forEach(name => {
+            const option = document.createElement('option');
+            option.value = name;
+            option.textContent = name;
+            select.append(option);
+        });
+        return select;
+    }
+
+    // ------------------------------------------------------------ timeline
+
+    function renderTimeline(day) {
+        const bar = $('#timeline');
+        bar.replaceChildren();
+        (DATA.timelines[day] || []).forEach(block => {
+            const segment = document.createElement(block.scene ? 'button' : 'div');
+            segment.className = 'timeline-block ' + (block.scene ? `scene-color-${block.color}` : 'is-empty');
+            segment.style.flexGrow = block.end - block.start;
+            segment.title = block.label;
+            segment.setAttribute('aria-label', block.label);
+            if (block.end - block.start >= 120) {
+                segment.textContent = block.scene || '';
+            }
+            if (block.scene) {
+                segment.type = 'button';
+                segment.addEventListener('click', () => {
+                    const card = $$('.scene-card').find(c => c.dataset.scene === block.scene);
+                    if (card) {
+                        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        card.classList.add('is-flash');
+                        setTimeout(() => card.classList.remove('is-flash'), 1200);
+                    }
+                });
+            }
+            bar.append(segment);
+        });
+
+        const marker = $('#timelineNow');
+        marker.hidden = Number(day) !== DATA.today;
+        marker.style.left = `${(DATA.nowMinute / 1440) * 100}%`;
+
+        const quiet = $('#timelineQuiet');
+        quiet.replaceChildren();
+        DATA.quiet.forEach(([start, end]) => {
+            const band = document.createElement('span');
+            band.style.left = `${(start / 1440) * 100}%`;
+            band.style.width = `${((end - start) / 1440) * 100}%`;
+            quiet.append(band);
+        });
+
+        $$('.day-tab').forEach(tab => {
+            const selected = tab.dataset.day === String(day);
+            tab.classList.toggle('is-selected', selected);
+            tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+        });
+    }
+    $$('.day-tab').forEach(tab => tab.addEventListener('click', () => renderTimeline(tab.dataset.day)));
+    renderTimeline(String(DATA.today));
+
+    // ------------------------------------------------------------ now card
+
+    $('#nextSlideButton').addEventListener('click', event => busy(event.currentTarget, 'Changing…', async () => {
+        const result = await send(DATA.urls.next, {});
+        reloadWith(result.message);
+    }));
+
+    $('#cycleSelect').addEventListener('change', event => busy(null, '', async () => {
+        const result = await send(DATA.urls.cycle, { minutes: Number(event.target.value) });
+        reloadWith(result.message);
+    }));
+
+    // ------------------------------------------------------------ scenes
+
+    let editingScene = null;
+
+    function setDays(days) {
+        const wanted = days === null || days === undefined ? [0, 1, 2, 3, 4, 5, 6] : days.map(Number);
+        $$('#sceneDays input').forEach(box => { box.checked = wanted.includes(Number(box.value)); });
+    }
+
+    function updateTimeFields() {
+        const allDay = $('#sceneAllDay').checked;
+        $('#sceneTimes').classList.toggle('is-disabled', allDay);
+        $$('#sceneTimes input').forEach(input => { input.disabled = allDay; });
+        const start = $('#sceneStart').value, end = $('#sceneEnd').value;
+        $('#sceneWrapHint').hidden = allDay || !start || !end || end >= start || end === '00:00';
+    }
+    $('#sceneAllDay').addEventListener('change', updateTimeFields);
+    $('#sceneName').addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); $('#sceneSave').click(); }
+    });
+    $$('#sceneTimes input').forEach(input => input.addEventListener('input', updateTimeFields));
+    $$('.chip-presets button').forEach(button => button.addEventListener('click', () => {
+        setDays(button.dataset.days.split(',').map(Number));
+    }));
+
+    function openSceneEditor(card) {
+        editingScene = card ? card.dataset.scene : null;
+        $('#sceneModalTitle').textContent = card ? 'Edit scene' : 'New scene';
+        $('#sceneName').value = card ? card.dataset.scene : '';
+        const allDay = card ? card.dataset.allDay === 'true' : false;
+        $('#sceneAllDay').checked = allDay;
+        $('#sceneStart').value = card && !allDay ? card.dataset.start : '07:00';
+        $('#sceneEnd').value = card && !allDay ? (card.dataset.end === '24:00' ? '00:00' : card.dataset.end) : '09:00';
+        setDays(card ? JSON.parse(card.dataset.days) : null);
+        $('#sceneDelete').classList.toggle('hidden', !card);
+        updateTimeFields();
+        openModal('sceneModal');
+    }
+
+    $('#newSceneButton').addEventListener('click', () => openSceneEditor(null));
+    const firstSceneButton = $('#firstSceneButton');
+    if (firstSceneButton) firstSceneButton.addEventListener('click', () => openSceneEditor(null));
+
+    $('#sceneSave').addEventListener('click', event => busy(event.currentTarget, 'Saving…', async () => {
+        const days = $$('#sceneDays input').filter(box => box.checked).map(box => Number(box.value));
+        if (!days.length) throw new Error('Pick at least one day');
+        const end = $('#sceneEnd').value === '00:00' ? '24:00' : $('#sceneEnd').value;
+        const body = {
+            all_day: $('#sceneAllDay').checked,
+            start_time: $('#sceneStart').value,
+            end_time: end,
+            days,
+        };
+        let result;
+        if (editingScene === null) {
+            result = await send(DATA.urls.create, { ...body, playlist_name: $('#sceneName').value });
+        } else {
+            result = await send(withName(DATA.urls.update, editingScene), { ...body, new_name: $('#sceneName').value }, 'PUT');
+        }
+        reloadWith(result.message);
+    }));
+
+    $('#sceneDelete').addEventListener('click', event => {
+        const card = $$('.scene-card').find(c => c.dataset.scene === editingScene);
+        const count = card ? Number(card.dataset.slideCount) : 0;
+        const slides = count === 1 ? '1 slide' : `${count} slides`;
+        if (!confirm(`Delete "${editingScene}" and its ${slides}? This can't be undone.`)) return;
+        busy(event.currentTarget, 'Deleting…', async () => {
+            const result = await request(withName(DATA.urls.remove, editingScene), { method: 'DELETE' });
+            reloadWith(result.message);
+        });
+    });
+
+    $$('.scene-card').forEach(card => {
+        const scene = card.dataset.scene;
+        $('.scene-edit', card).addEventListener('click', () => openSceneEditor(card));
+
+        $('.scene-toggle', card).addEventListener('change', event => {
+            const box = event.target;
+            box.disabled = true;
+            send(DATA.urls.toggleScene, { playlist: scene, enabled: box.checked })
+                .then(result => reloadWith(result.message))
+                .catch(error => { box.checked = !box.checked; box.disabled = false; fail(error); });
+        });
+
+        $('.add-slide-button', card).addEventListener('click', () => {
+            $('#addSlideTitle').textContent = `Add a slide to ${scene}`;
+            $$('#pluginPicker .picker-item').forEach(link => {
+                link.href = `${link.dataset.baseUrl}?scene=${encodeURIComponent(scene)}`;
+            });
+            openModal('addSlideModal');
+        });
+
+        const list = $('.slide-list', card);
+        enableDragging(list, scene);
+
+        list.addEventListener('change', event => {
+            if (!event.target.classList.contains('slide-toggle')) return;
+            const box = event.target;
+            const row = box.closest('.slide-row');
+            box.disabled = true;
+            send(DATA.urls.toggleSlide, {
+                playlist: scene, plugin_id: row.dataset.pluginId, name: row.dataset.name, enabled: box.checked,
+            }).then(result => reloadWith(result.message))
+              .catch(error => { box.checked = !box.checked; box.disabled = false; fail(error); });
+        });
+
+        list.addEventListener('click', event => {
+            const opener = event.target.closest('.slide-menu, .slide-thumb');
+            if (opener) openSlideMenu(scene, opener.closest('.slide-row'));
+        });
+    });
+
+    // ------------------------------------------------------------ reordering
+
+    function orderOf(list) {
+        return $$('.slide-row', list).map(row => ({ plugin_id: row.dataset.pluginId, name: row.dataset.name }));
+    }
+
+    async function saveOrder(list, scene) {
+        try {
+            await send(DATA.urls.reorder, { playlist: scene, order: orderOf(list) });
+        } catch (error) {
+            fail(error);
+            setTimeout(() => location.reload(), 1500);
+        }
+    }
+
+    function enableDragging(list, scene) {
+        list.addEventListener('pointerdown', event => {
+            const handle = event.target.closest('.drag-handle');
+            if (!handle || event.button > 0) return;
+            const row = handle.closest('.slide-row');
+            const pointer = event.pointerId;
+            const before = JSON.stringify(orderOf(list));
+            event.preventDefault();
+            row.classList.add('is-dragging');
+
+            // Listen on the document: moving the row in the DOM drops pointer capture,
+            // so the handle itself would stop receiving events mid-drag.
+            const move = moveEvent => {
+                if (moveEvent.pointerId !== pointer) return;
+                const others = $$('.slide-row:not(.is-dragging)', list);
+                const next = others.find(other => {
+                    const box = other.getBoundingClientRect();
+                    return moveEvent.clientY < box.top + box.height / 2;
+                }) || null;
+                if (next !== row.nextElementSibling) list.insertBefore(row, next);
+            };
+            const end = endEvent => {
+                if (endEvent.pointerId !== pointer) return;
+                document.removeEventListener('pointermove', move);
+                document.removeEventListener('pointerup', end);
+                document.removeEventListener('pointercancel', end);
+                row.classList.remove('is-dragging');
+                if (JSON.stringify(orderOf(list)) !== before) saveOrder(list, scene);
+            };
+            document.addEventListener('pointermove', move);
+            document.addEventListener('pointerup', end);
+            document.addEventListener('pointercancel', end);
+        });
+        // Keyboard: arrow keys on the handle move the slide.
+        list.addEventListener('keydown', event => {
+            const handle = event.target.closest('.drag-handle');
+            if (!handle || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+            event.preventDefault();
+            const row = handle.closest('.slide-row');
+            if (shift(row, event.key === 'ArrowUp' ? -1 : 1)) {
+                handle.focus();
+                saveOrder(list, scene);
+            }
+        });
+    }
+
+    function shift(row, direction) {
+        const sibling = direction < 0 ? row.previousElementSibling : row.nextElementSibling;
+        if (!sibling) return false;
+        if (direction < 0) sibling.before(row); else sibling.after(row);
+        return true;
+    }
+
+    // ------------------------------------------------------------ slide menu
+
+    let current = null; // {scene, row}
+    const refreshManager = createRefreshSettingsManager('refreshSettingsModal', 'modal');
+
+    function openSlideMenu(scene, row) {
+        current = { scene, row };
+        $('#slideModalTitle').textContent = row.dataset.name;
+        $('#slideModalSub').textContent = `${row.dataset.pluginName} · in ${scene}`;
+        $('#slideModal [data-action=up]').disabled = !row.previousElementSibling;
+        $('#slideModal [data-action=down]').disabled = !row.nextElementSibling;
+        $('#slideModal [data-action=move]').disabled = DATA.scenes.length < 2;
+        openModal('slideModal');
+    }
+
+    const slideBody = () => ({
+        playlist: current.scene, plugin_id: current.row.dataset.pluginId, name: current.row.dataset.name,
+    });
+
+    const actions = {
+        show: button => busy(button, 'Drawing… this can take a minute', async () => {
+            const body = slideBody();
+            const result = await send(DATA.urls.display, {
+                playlist_name: body.playlist, plugin_id: body.plugin_id, plugin_instance: body.name,
+            });
+            reloadWith(result.message || `Showing ${body.name}`);
+        }),
+        edit: () => { location.href = current.row.dataset.editUrl; },
+        frequency: () => {
+            closeModal('slideModal');
+            refreshManager.open({ refreshSettings: JSON.parse(current.row.dataset.refresh || '{}') });
+        },
+        rename: () => {
+            closeModal('slideModal');
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.className = 'form-input';
+            input.maxLength = 40;
+            input.value = current.row.dataset.name;
+            dialog('Rename slide', field('Name', input), 'Rename', async () => {
+                const result = await send(DATA.urls.rename, { ...slideBody(), new_name: input.value });
+                reloadWith(result.message);
+            });
+        },
+        move: () => {
+            closeModal('slideModal');
+            const select = sceneSelect(current.scene);
+            dialog(`Move "${current.row.dataset.name}"`, field('To scene', select), 'Move', async () => {
+                const result = await send(DATA.urls.move, { ...slideBody(), target: select.value });
+                reloadWith(result.message);
+            });
+        },
+        copy: () => {
+            closeModal('slideModal');
+            const select = sceneSelect(null);
+            select.value = current.scene;
+            dialog(`Copy "${current.row.dataset.name}"`, field('To scene', select), 'Copy', async () => {
+                const result = await send(DATA.urls.move, { ...slideBody(), target: select.value, copy: true });
+                reloadWith(result.message);
+            });
+        },
+        up: () => { if (shift(current.row, -1)) saveOrder(current.row.parentElement, current.scene); closeModal('slideModal'); },
+        down: () => { if (shift(current.row, 1)) saveOrder(current.row.parentElement, current.scene); closeModal('slideModal'); },
+        remove: button => {
+            const body = slideBody();
+            if (!confirm(`Remove "${body.name}" from ${body.playlist}? Its settings will be deleted.`)) return;
+            busy(button, 'Removing…', async () => {
+                const result = await send(DATA.urls.deleteSlide, {
+                    playlist_name: body.playlist, plugin_id: body.plugin_id, plugin_instance: body.name,
+                });
+                reloadWith(result.message || 'Removed');
+            });
+        },
+    };
+
+    $$('#slideModal [data-action]').forEach(button => {
+        button.addEventListener('click', () => actions[button.dataset.action](button));
+    });
+
+    $('#refreshSave').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+            await refreshManager.submit(async formData => {
+                const data = new FormData();
+                data.append('plugin_id', current.row.dataset.pluginId);
+                data.append('refresh_settings', JSON.stringify(formData));
+                const result = await request(withName(DATA.urls.updateSlide, current.row.dataset.name), { method: 'PUT', body: data });
+                reloadWith(result.message);
+            });
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    // ------------------------------------------------------------ on load
+
+    window.addEventListener('load', () => {
+        const scroll = sessionStorage.getItem('scheduleScroll');
+        if (scroll !== null) {
+            window.scrollTo(0, Number(scroll));
+            sessionStorage.removeItem('scheduleScroll');
+        }
+        const stored = sessionStorage.getItem('storedMessage');
+        if (stored) {
+            const { type, text } = JSON.parse(stored);
+            showResponseModal(type, text);
+            sessionStorage.removeItem('storedMessage');
+        }
+    });
+})();
+</script>
 </body>
 </html>

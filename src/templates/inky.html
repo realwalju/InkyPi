@@ -66,7 +66,7 @@
                 <span style="font-size: 20px;">🔑</span>
             </a>
             <a href="{{ url_for('playlist.playlists') }}" class="settings-button">
-                <img src="{{ url_for('static', filename='icons/playlist.png') }}" title="Playlists" alt="playlists icon" class="icon-image">
+                <img src="{{ url_for('static', filename='icons/playlist.png') }}" title="Schedule" alt="Schedule" class="icon-image">
             </a>
             <a href="{{ url_for('settings.settings_page') }}" class="settings-button">
                 <img src="{{ url_for('static', filename='icons/settings.png') }}" title="Settings" alt="settings icon" class="icon-image">
@@ -77,6 +77,156 @@
         <div class="image-container">
             <img src="{{ url_for('static', filename='images/current_image.png') }}" alt="Current Image">
         </div>
+
+        <!-- Refresh status, filled from /api/health -->
+        <div class="device-status" id="deviceStatus" aria-live="polite">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Checking status…</span>
+        </div>
+        <ul class="status-problems" id="statusProblems" hidden></ul>
+
+        <!-- Household note shown on Today -->
+        <form class="note-form" id="noteForm" autocomplete="off">
+            <label class="form-label" for="noteText">Note</label>
+            <input type="text" id="noteText" name="text" class="form-input" maxlength="140"
+                   placeholder="Leave a note on the frame, e.g. Dog fed 7:15">
+            <select id="noteHours" name="hours" class="form-input note-hours" title="Keep the note for">
+                <option value="0">Until cleared</option>
+                <option value="2">2 hours</option>
+                <option value="8">8 hours</option>
+                <option value="24">1 day</option>
+                <option value="72">3 days</option>
+            </select>
+            <button type="submit" class="action-button compact">Post</button>
+            <button type="button" class="action-button compact warn" id="noteClear" hidden>Clear</button>
+        </form>
+        <div class="note-current" id="noteCurrent" hidden></div>
+
+        <script>
+            (function () {
+                const dot = document.getElementById('statusDot');
+                const text = document.getElementById('statusText');
+                const problems = document.getElementById('statusProblems');
+
+                function ago(seconds) {
+                    if (seconds < 90) return 'just now';
+                    const minutes = Math.round(seconds / 60);
+                    if (minutes < 90) return `${minutes} min ago`;
+                    const hours = Math.round(minutes / 60);
+                    if (hours < 36) return `${hours} h ago`;
+                    return `${Math.round(hours / 24)} days ago`;
+                }
+
+                function describe(entry) {
+                    return entry.plugin_instance || entry.plugin_id || 'Display';
+                }
+
+                async function loadStatus() {
+                    let data;
+                    try {
+                        const response = await fetch('{{ url_for("main.health") }}', { cache: 'no-store' });
+                        data = await response.json();
+                    } catch (error) {
+                        dot.className = 'status-dot bad';
+                        text.textContent = 'Could not reach the device.';
+                        return;
+                    }
+                    const now = Date.now() / 1000;
+                    const last = data.last_display || {};
+                    const parts = [];
+                    if (last.refresh_time) {
+                        const seconds = now - Date.parse(last.refresh_time) / 1000;
+                        parts.push(`Updated ${ago(Math.max(0, seconds))}`);
+                        if (last.plugin_instance || last.plugin_id) parts.push(describe(last));
+                    } else {
+                        parts.push('No image shown yet');
+                    }
+                    if (data.busy_seconds) parts.push('updating now…');
+                    else if (data.consecutive_failures) parts.push(`retrying in ${Math.max(1, Math.round(data.next_check_seconds / 60))} min`);
+
+                    let level = 'ok';
+                    if (!data.healthy) level = 'bad';
+                    else if (data.consecutive_failures || data.screen_marked_stale) level = 'warn';
+                    dot.className = `status-dot ${level}`;
+                    text.textContent = (data.healthy ? '' : 'Refresh loop stopped · ') + parts.join(' · ');
+
+                    const items = [];
+                    for (const entry of data.instances || []) {
+                        if (entry.error) {
+                            const when = entry.last_error ? ago(now - entry.last_error) : '';
+                            items.push(`${describe(entry)} failed ${entry.failures}× (${when}): ${entry.error}`);
+                        }
+                    }
+                    for (const [plugin, error] of Object.entries(data.plugin_load_errors || {})) {
+                        items.push(`${plugin}: ${error}`);
+                    }
+                    if (data.mqtt && data.mqtt.error) items.push(`MQTT: ${data.mqtt.error}`);
+                    const sys = data.system || {};
+                    if (sys.disk_free_mb !== undefined && sys.disk_free_mb < 200) items.push(`Low storage: ${sys.disk_free_mb} MB free`);
+                    if (sys.cpu_temperature_c && sys.cpu_temperature_c >= 75) items.push(`CPU is hot: ${sys.cpu_temperature_c} °C`);
+
+                    problems.replaceChildren(...items.slice(0, 6).map(item => {
+                        const li = document.createElement('li');
+                        li.textContent = item;
+                        return li;
+                    }));
+                    problems.hidden = items.length === 0;
+                }
+
+                // Household note
+                const form = document.getElementById('noteForm');
+                const input = document.getElementById('noteText');
+                const hours = document.getElementById('noteHours');
+                const clearButton = document.getElementById('noteClear');
+                const current = document.getElementById('noteCurrent');
+
+                function showNote(note) {
+                    clearButton.hidden = !note;
+                    current.hidden = !note;
+                    if (note) {
+                        let label = `On the frame: “${note.text}”`;
+                        if (note.expires_at) {
+                            const until = new Date(note.expires_at * 1000);
+                            label += ` · until ${until.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+                        }
+                        current.textContent = label;
+                    }
+                }
+
+                async function loadNote() {
+                    try {
+                        const response = await fetch('{{ url_for("main.read_note") }}', { cache: 'no-store' });
+                        showNote((await response.json()).note);
+                    } catch (error) { /* status line already reports connectivity */ }
+                }
+
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    const response = await fetch('{{ url_for("main.write_note") }}', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ text: input.value, hours: Number(hours.value) }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok) { alert(result.error || 'Could not save the note'); return; }
+                    input.value = '';
+                    showNote(result.note);
+                    setTimeout(loadStatus, 2000);
+                });
+
+                clearButton.addEventListener('click', async () => {
+                    await fetch('{{ url_for("main.delete_note") }}', { method: 'DELETE' });
+                    showNote(null);
+                    setTimeout(loadStatus, 2000);
+                });
+
+                document.addEventListener('DOMContentLoaded', () => {
+                    loadStatus();
+                    loadNote();
+                    setInterval(loadStatus, 30 * 1000);
+                });
+            })();
+        </script>
 
         <!-- Separator -->
         <div class="separator"></div>

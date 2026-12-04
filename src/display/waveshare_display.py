@@ -123,20 +123,25 @@ class WaveshareDisplay(AbstractDisplay):
         # Assume device was in sleep mode.
         self.epd_display_init()
 
-        # Clear residual pixels before updating the image.
-        self.epd_display.Clear()
+        try:
+            # Clear residual pixels before updating the image.
+            self.epd_display.Clear()
 
-        # Display the image on the WS display.
-        if not self.bi_color_display:
-            self.epd_display.display(self.epd_display.getbuffer(image))
-        else:
-            black_layer, red_layer = split_image_for_bi_color_epd(image)
+            # Display the image on the WS display.
+            if not self.bi_color_display:
+                self.epd_display.display(self.epd_display.getbuffer(image))
+            else:
+                black_layer, red_layer = split_image_for_bi_color_epd(image)
 
-            self.epd_display.display(
-                self.epd_display.getbuffer(black_layer),
-                self.epd_display.getbuffer(red_layer),
-            )
-
-        # Put device into low power mode (EPD displays maintain image when powered off)
-        logger.info("Putting Waveshare display into sleep mode for power saving.")
-        self.epd_display.sleep()
+                self.epd_display.display(
+                    self.epd_display.getbuffer(black_layer),
+                    self.epd_display.getbuffer(red_layer),
+                )
+        finally:
+            # Put device into low power mode even after an error, so the panel is not
+            # left powered (EPD displays maintain the image when powered off).
+            logger.info("Putting Waveshare display into sleep mode for power saving.")
+            try:
+                self.epd_display.sleep()
+            except Exception:
+                logger.exception("Could not put the Waveshare display to sleep")

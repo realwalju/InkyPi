@@ -1,6 +1,7 @@
 import fnmatch
 import json
 import logging
+import os
 
 from utils.image_utils import resize_image, change_orientation, apply_image_enhancement
 from display.mock_display import MockDisplay
@@ -69,10 +70,8 @@ class DisplayManager:
 
         if not hasattr(self, "display"):
             raise ValueError("No valid display instance initialized.")
-        
-        # Save the image
-        logger.info(f"Saving image to {self.device_config.current_image_file}")
-        image.save(self.device_config.current_image_file)
+
+        original = image
 
         # Resize and adjust orientation
         image = change_orientation(image, self.device_config.get_config("orientation"))
@@ -82,3 +81,13 @@ class DisplayManager:
 
         # Pass to the concrete instance to render to the device.
         self.display.display_image(image, image_settings)
+
+        # Save the preview only once the panel has accepted the frame, so the web
+        # UI never shows an image that is not on the wall. Write-then-rename keeps
+        # the browser from fetching a half-written PNG.
+        target = self.device_config.current_image_file
+        logger.info(f"Saving image to {target}")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp_path = os.path.join(os.path.dirname(target), ".current_image.tmp.png")
+        original.save(tmp_path, "PNG")
+        os.replace(tmp_path, target)

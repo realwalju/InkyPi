@@ -9,6 +9,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 PLUGINS_DIR = 'plugins'
 PLUGIN_CLASSES = {}
+PLUGIN_LOAD_ERRORS = {}
 
 def load_plugins(plugins_config):
     plugins_module_path = Path(resolve_path(PLUGINS_DIR))
@@ -39,6 +40,11 @@ def load_plugins(plugins_config):
 
         except ImportError as e:
             logging.error(f"Failed to import plugin module {module_name}: {e}")
+            PLUGIN_LOAD_ERRORS[plugin_id] = f"Import failed: {e}"
+        except Exception as e:
+            # One broken plugin must not stop the web UI and the other plugins from starting.
+            logger.exception(f"Failed to initialise plugin '{plugin_id}'")
+            PLUGIN_LOAD_ERRORS[plugin_id] = f"Failed to start: {e}"
 
 def get_plugin_instance(plugin_config):
     plugin_id = plugin_config.get("id")

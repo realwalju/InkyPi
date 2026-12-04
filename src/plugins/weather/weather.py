@@ -8,6 +8,53 @@ from astral import moon
 import pytz
 from io import BytesIO
 import math
+import re
+from zoneinfo import ZoneInfo
+
+
+def _redact(message):
+    """Remove API keys from URLs that requests includes in its error messages."""
+    return re.sub(r"(appid|api_key|apikey|key)=[^&\s]+", r"\1=REDACTED", str(message), flags=re.IGNORECASE)
+
+
+def _attach_timezone(data):
+    """Give Open-Meteo's offset-free local timestamps an explicit timezone.
+
+    With timezone=auto, Open-Meteo returns times like "2026-12-03T14:00" in the
+    location's zone. Calling astimezone() on those would read them in the Pi's
+    OS timezone instead, which shifts forecasts by hours on a Pi left on UTC.
+    """
+    if not isinstance(data, dict):
+        return data
+    zone = None
+    try:
+        if data.get("timezone"):
+            zone = ZoneInfo(data["timezone"])
+    except Exception:
+        zone = None
+    if zone is None:
+        zone = timezone(timedelta(seconds=int(data.get("utc_offset_seconds") or 0)))
+
+    def fix(value):
+        if isinstance(value, str) and len(value) >= 16 and value[10:11] == "T":
+            try:
+                parsed = datetime.fromisoformat(value)
+            except ValueError:
+                return value
+            if parsed.tzinfo is None:
+                return parsed.replace(tzinfo=zone).isoformat()
+        return value
+
+    for section in ("current", "hourly", "daily"):
+        block = data.get(section)
+        if not isinstance(block, dict):
+            continue
+        for key, values in block.items():
+            if isinstance(values, list):
+                block[key] = [fix(v) for v in values]
+            else:
+                block[key] = fix(values)
+    return data
 
 logger = logging.getLogger(__name__)
         
@@ -119,7 +166,7 @@ class Weather(BasePlugin):
 
             template_params['title'] = title
         except Exception as e:
-            logger.error(f"{weather_provider} request failed: {str(e)}")
+            logger.error(f"{weather_provider} request failed: {_redact(e)}")
             raise RuntimeError(f"{weather_provider} request failure, please check logs.")
        
         dimensions = device_config.get_resolution()
@@ -546,11 +593,17 @@ class Weather(BasePlugin):
             "icon": self.get_plugin_dir('icons/visibility.png')
         })
 
-        aqi = air_quality.get('list', [])[0].get("main", {}).get("aqi")
+        aqi_list = (air_quality or {}).get('list') or [{}]
+        aqi = aqi_list[0].get("main", {}).get("aqi")
+        labels = ["Good", "Fair", "Moderate", "Poor", "Very Poor"]
+        try:
+            aqi_label = labels[max(0, min(int(aqi) - 1, len(labels) - 1))]
+        except (TypeError, ValueError):
+            aqi, aqi_label = "N/A", ""
         data_points.append({
             "label": "Air Quality",
             "measurement": aqi,
-            "unit": ["Good", "Fair", "Moderate", "Poor", "Very Poor"][int(aqi)-1],
+            "unit": aqi_label,
             "icon": self.get_plugin_dir('icons/aqi.png')
         })
 
@@ -654,6 +707,7 @@ class Weather(BasePlugin):
 
         # Visibility
         current_visibility = "N/A"
+        at_max_visibility = False
         visibility_hourly_times = hourly_data.get('time', [])
         visibility_values = hourly_data.get('visibility', [])
         if units == "imperial":
@@ -665,17 +719,21 @@ class Weather(BasePlugin):
         for i, time_str in enumerate(visibility_hourly_times):
             try:
                 if datetime.fromisoformat(time_str).astimezone(tz).hour == current_time.hour:
-                    current_visibility = visibility_values[i]*visibility_conversion
-                    at_max_visibility = current_visibility >= visibility_max
+                    if visibility_values[i] is not None:
+                        current_visibility = visibility_values[i]*visibility_conversion
+                        at_max_visibility = current_visibility >= visibility_max
                     break
-            except ValueError:
+            except (ValueError, IndexError):
                 logger.warning(f"Could not parse time string {time_str} for visibility.")
                 continue
-        visibility_str = f"{current_visibility:.1f}"
+        if isinstance(current_visibility, (int, float)):
+            visibility_str = f"{current_visibility:.1f}"
+        else:
+            visibility_str = "N/A"
         if at_max_visibility:
             visibility_str = u"\u2265" + visibility_str
         data_points.append({
-            "label": "Visibility", 
+            "label": "Visibility",
             "measurement": visibility_str, 
             "unit": UNITS[units]["distance"],
             "icon": self.get_plugin_dir('icons/visibility.png')
@@ -688,14 +746,16 @@ class Weather(BasePlugin):
         for i, time_str in enumerate(aqi_hourly_times):
             try:
                 if datetime.fromisoformat(time_str).astimezone(tz).hour == current_time.hour:
-                    current_aqi = round(aqi_values[i], 1)
+                    if isinstance(aqi_values[i], (int, float)) and math.isfinite(aqi_values[i]):
+                        current_aqi = round(aqi_values[i], 1)
                     break
-            except ValueError:
+            except (ValueError, IndexError):
                 logger.warning(f"Could not parse time string {time_str} for AQI.")
                 continue
         scale = ""
-        if current_aqi and current_aqi != "N/A":
-            scale = ["Good","Fair","Moderate","Poor","Very Poor","Ext Poor"][min(current_aqi//20,5)]
+        if isinstance(current_aqi, (int, float)):
+            categories = ["Good", "Fair", "Moderate", "Poor", "Very Poor", "Ext Poor"]
+            scale = categories[max(0, min(int(current_aqi // 20), len(categories) - 1))]
         data_points.append({
             "label": "Air Quality", "measurement": current_aqi,
             "unit": scale, "icon": self.get_plugin_dir('icons/aqi.png')
@@ -762,8 +822,8 @@ class Weather(BasePlugin):
         if not 200 <= response.status_code < 300:
             logger.error(f"Failed to retrieve Open-Meteo weather data: {response.content}")
             raise RuntimeError("Failed to retrieve Open-Meteo weather data.")
-        
-        return response.json()
+
+        return _attach_timezone(response.json())
 
     def get_open_meteo_air_quality(self, lat, long):
         url = OPEN_METEO_AIR_QUALITY_URL.format(lat=lat, long=long)
@@ -771,8 +831,8 @@ class Weather(BasePlugin):
         if not 200 <= response.status_code < 300:
             logger.error(f"Failed to retrieve Open-Meteo air quality data: {response.content}")
             raise RuntimeError("Failed to retrieve Open-Meteo air quality data.")
-        
-        return response.json()
+
+        return _attach_timezone(response.json())
     
     def format_time(self, dt, time_format, hour_only=False, include_am_pm=True):
         """Format datetime based on 12h or 24h preference"""

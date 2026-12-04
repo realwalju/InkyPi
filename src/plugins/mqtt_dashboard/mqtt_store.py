@@ -46,6 +46,7 @@ _history = {}                    # topic -> deque of (bucket timestamp, {field: 
 _status = {"connected": False, "error": None, "broker": None}
 _started = False
 _client = None
+_dirty = False
 
 
 def numeric_fields(payload):
@@ -77,10 +78,12 @@ def _record(topic, payload, now=None):
     now = now or time.time()
     payload = payload[:MAX_PAYLOAD_CHARS]
     fields = numeric_fields(payload)
+    global _dirty
     with _lock:
         if topic not in _latest and len(_latest) >= MAX_TOPICS:
             return
         _latest[topic] = (now, payload)
+        _dirty = True
         if not fields:
             return
         history = _history.setdefault(topic, deque(maxlen=HISTORY_SECONDS // BUCKET_SECONDS))
@@ -137,8 +140,13 @@ def _load_history():
                 _history[topic] = history
 
 
-def save_history():
+def save_history(force=False):
+    """Write the snapshot to disk, skipping the write when nothing arrived since the last one."""
+    global _dirty
     with _lock:
+        if not _dirty and not force:
+            return
+        _dirty = False
         snapshot = {
             "latest": dict(_latest),
             "history": {topic: list(points) for topic, points in _history.items()},
@@ -150,6 +158,8 @@ def save_history():
         os.replace(tmp_path, HISTORY_FILE)
     except OSError as e:
         logger.warning(f"Could not save MQTT history: {e}")
+        with _lock:
+            _dirty = True  # try again next time even if no new readings arrive
 
 
 def _save_loop():
@@ -174,7 +184,11 @@ def start():
 
     load_dotenv(override=True)
     host = os.getenv("MQTT_HOST") or "localhost"
-    port = int(os.getenv("MQTT_PORT") or 1883)
+    try:
+        port = int(str(os.getenv("MQTT_PORT") or 1883).strip())
+    except ValueError:
+        logger.error("MQTT_PORT is not a number; using 1883")
+        port = 1883
     topics = [t.strip() for t in (os.getenv("MQTT_TOPICS") or "#").split(",") if t.strip()]
     with _lock:
         _status["broker"] = f"{host}:{port}"

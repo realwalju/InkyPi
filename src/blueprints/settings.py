@@ -23,6 +23,7 @@ except ImportError:
 
 
 logger = logging.getLogger(__name__)
+MAX_LOG_LINES = 50_000
 settings_bp = Blueprint("settings", __name__)
 
 @settings_bp.route('/settings')
@@ -45,9 +46,10 @@ def save_settings():
             return jsonify({"error": "Refresh interval is required"}), 400
         if not form_data.get("timezoneName"):
             return jsonify({"error": "Time Zone is required"}), 400
+        if form_data.get("timezoneName") not in pytz.all_timezones_set:
+            return jsonify({"error": "Choose a time zone from the list, such as America/Los_Angeles"}), 400
         if not time_format or time_format not in ["12h", "24h"]:
             return jsonify({"error": "Time format is required"}), 400
-        previous_interval_seconds = device_config.get_config("plugin_cycle_interval_seconds")
         plugin_cycle_interval_seconds = calculate_seconds(int(interval), unit)
         if plugin_cycle_interval_seconds > 86400 or plugin_cycle_interval_seconds <= 0:
             return jsonify({"error": "Plugin cycle interval must be less than 24 hours"}), 400
@@ -67,14 +69,25 @@ def save_settings():
                 "contrast": float(form_data.get("contrast", "1.0"))
             }
         }
+        quiet_start = form_data.get("quietHoursStart") or "23:00"
+        quiet_end = form_data.get("quietHoursEnd") or "06:00"
+        for value in (quiet_start, quiet_end):
+            try:
+                datetime.strptime(value, "%H:%M")
+            except ValueError:
+                return jsonify({"error": "Quiet hours need times like 23:00"}), 400
+        settings["quiet_hours"] = {
+            "enabled": bool(form_data.get("quietHoursEnabled")),
+            "start": quiet_start,
+            "end": quiet_end,
+        }
         if "inky_saturation" in form_data:
             settings["image_settings"]["inky_saturation"] = float(form_data.get("inky_saturation", "0.5"))
         device_config.update_config(settings)
 
-        if plugin_cycle_interval_seconds != previous_interval_seconds:
-            # wake the background thread up to signal interval config change
-            refresh_task = current_app.config['REFRESH_TASK']
-            refresh_task.signal_config_change()
+        # Wake the background thread so a new interval or quiet-hours window takes effect.
+        refresh_task = current_app.config['REFRESH_TASK']
+        refresh_task.signal_config_change()
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 500
     except Exception as e:
@@ -103,6 +116,7 @@ def download_logs():
             hours = int(hours_str)
         except ValueError:
             hours = 2
+        hours = max(1, min(hours, 168))  # a week at most, to keep memory use bounded
         since = datetime.now() - timedelta(hours=hours)
 
         if not JOURNAL_AVAILABLE:
@@ -116,7 +130,10 @@ def download_logs():
             reader.add_filter(Rule("_SYSTEMD_UNIT", "inkypi.service"))
             reader.seek_realtime_usec(int(since.timestamp() * 1_000_000))
 
-            for record in reader:
+            for line_count, record in enumerate(reader):
+                if line_count >= MAX_LOG_LINES:
+                    buffer.write(f"... truncated after {MAX_LOG_LINES} lines; choose fewer hours\n")
+                    break
                 try:
                     ts = datetime.fromtimestamp(record.get_realtime_usec() / 1_000_000)
                     formatted_ts = ts.strftime("%b %d %H:%M:%S")

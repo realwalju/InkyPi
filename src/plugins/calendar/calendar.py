@@ -46,6 +46,7 @@ class Calendar(BasePlugin):
 
         current_dt = datetime.now(tz)
         start, end = self.get_view_range(view, current_dt, settings)
+        start, end = self._aware(start, tz), self._aware(end, tz)
         logger.debug(f"Fetching events for {start} --> [{current_dt}] --> {end}")
         events = self.fetch_ics_events(calendar_urls, calendar_colors, tz, start, end)
         if not events:
@@ -70,12 +71,25 @@ class Calendar(BasePlugin):
             raise RuntimeError("Failed to take screenshot, please check logs.")
         return image
     
+    @staticmethod
+    def _aware(value, tz):
+        if value.tzinfo is None:
+            return tz.localize(value) if hasattr(tz, "localize") else value.replace(tzinfo=tz)
+        return value
+
     def fetch_ics_events(self, calendar_urls, colors, tz, start_range, end_range):
         parsed_events = []
+        failures = 0
 
         for calendar_url, color in zip(calendar_urls, colors):
-            cal = self.fetch_calendar(calendar_url)
-            events = recurring_ical_events.of(cal).between(start_range, end_range)
+            # One unreachable feed must not hide the events from the others.
+            try:
+                cal = self.fetch_calendar(calendar_url)
+                events = recurring_ical_events.of(cal).between(start_range, end_range)
+            except Exception as e:
+                failures += 1
+                logger.warning(f"A calendar could not be loaded ({e.__class__.__name__})")
+                continue
             contrast_color = self.get_contrast_color(color)
 
             for event in events:
@@ -92,6 +106,8 @@ class Calendar(BasePlugin):
 
                 parsed_events.append(parsed_event)
 
+        if failures and failures == len(list(zip(calendar_urls, colors))):
+            raise RuntimeError("No calendars could be loaded; check the calendar links and network")
         return parsed_events
     
     def get_view_range(self, view, current_dt, settings):
@@ -120,6 +136,8 @@ class Calendar(BasePlugin):
         all_day = False
         dtstart = event.decoded("dtstart")
         if isinstance(dtstart, datetime):
+            # Floating times (no zone) belong to the device timezone, not the OS timezone.
+            dtstart = self._aware(dtstart, tz)
             start = dtstart.astimezone(tz).isoformat()
         else:
             start = dtstart.isoformat()
@@ -129,12 +147,13 @@ class Calendar(BasePlugin):
         if "dtend" in event:
             dtend = event.decoded("dtend")
             if isinstance(dtend, datetime):
-                end = dtend.astimezone(tz).isoformat()
+                end = self._aware(dtend, tz).astimezone(tz).isoformat()
             else:
                 end = dtend.isoformat()
         elif "duration" in event:
             duration = event.decoded("duration")
-            end = (dtstart + duration).isoformat()
+            end_dt = dtstart + duration
+            end = (end_dt.astimezone(tz) if isinstance(end_dt, datetime) else end_dt).isoformat()
         return start, end, all_day
 
     def fetch_calendar(self, calendar_url):
@@ -146,7 +165,8 @@ class Calendar(BasePlugin):
             response.raise_for_status()
             return icalendar.Calendar.from_ical(response.text)
         except Exception as e:
-            raise RuntimeError(f"Failed to fetch iCalendar url: {str(e)}")
+            # Calendar links often embed private tokens; keep them out of error messages.
+            raise RuntimeError(f"Failed to fetch a calendar ({e.__class__.__name__})") from None
 
     def get_contrast_color(self, color):
         """

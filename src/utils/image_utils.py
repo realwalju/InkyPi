@@ -87,8 +87,22 @@ def compute_image_hash(image):
     img_bytes = image.tobytes()
     return hashlib.sha256(img_bytes).hexdigest()
 
+# Chromium occasionally hangs on a Pi (GPU init, a font or network request that
+# never returns). Kill it after this long so the refresh loop moves on.
+SCREENSHOT_PROCESS_TIMEOUT_SECONDS = 90
+
+
+def _remove_quietly(path):
+    if path:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def take_screenshot_html(html_str, dimensions, timeout_ms=None):
     image = None
+    html_file_path = None
     try:
         # Create a temporary HTML file
         with tempfile.NamedTemporaryFile(suffix=".html", delete=False) as html_file:
@@ -97,11 +111,10 @@ def take_screenshot_html(html_str, dimensions, timeout_ms=None):
 
         image = take_screenshot(html_file_path, dimensions, timeout_ms)
 
-        # Remove html file
-        os.remove(html_file_path)
-
     except Exception as e:
         logger.error(f"Failed to take screenshot: {str(e)}")
+    finally:
+        _remove_quietly(html_file_path)
 
     return image
 
@@ -118,6 +131,7 @@ def _find_chromium_binary():
 
 def take_screenshot(target, dimensions, timeout_ms=None):
     image = None
+    img_file_path = None
     try:
         # Find available browser binary
         browser = _find_chromium_binary()
@@ -152,7 +166,14 @@ def take_screenshot(target, dimensions, timeout_ms=None):
         ]
         if timeout_ms:
             command.append(f"--timeout={timeout_ms}")
-        result = subprocess.run(command, capture_output=True, check=False)
+        process_timeout = SCREENSHOT_PROCESS_TIMEOUT_SECONDS
+        if timeout_ms:
+            process_timeout = max(process_timeout, timeout_ms / 1000 + 30)
+        try:
+            result = subprocess.run(command, capture_output=True, check=False, timeout=process_timeout)
+        except subprocess.TimeoutExpired:
+            logger.error(f"Screenshot timed out after {int(process_timeout)} seconds")
+            return None
 
         # Check if the process failed or the output file is missing
         if result.returncode != 0 or not os.path.exists(img_file_path):
@@ -163,11 +184,10 @@ def take_screenshot(target, dimensions, timeout_ms=None):
         with Image.open(img_file_path) as img:
             image = img.copy()
 
-        # Remove image files
-        os.remove(img_file_path)
-
     except Exception as e:
         logger.error(f"Failed to take screenshot: {str(e)}")
+    finally:
+        _remove_quietly(img_file_path)
 
     return image
 

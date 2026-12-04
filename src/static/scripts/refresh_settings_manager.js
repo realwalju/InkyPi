@@ -116,6 +116,11 @@ class RefreshSettingsManager {
      * @param {Object} refreshSettings - Refresh settings object {interval: number} or {scheduled: string}
      */
     prepopulate(refreshSettings) {
+        // Clear what the previous slide left in a reused form.
+        this.radioInterval.checked = true;
+        this.inputInterval.value = '';
+        this.selectUnit.value = 'minute';
+        this.inputScheduled.value = '';
         if (!refreshSettings) return;
 
         if (refreshSettings.interval) {
@@ -134,7 +139,9 @@ class RefreshSettingsManager {
      * @returns {{refreshType: string, interval?: string, unit?: string, refreshTime?: string}}
      */
     getFormData() {
-        const refreshType = document.querySelector(`input[name="refreshType"]:checked`)?.value;
+        // Scope to this form: a page can hold more than one refresh form (edit and add).
+        const refreshType = this.radioInterval.checked ? 'interval'
+            : (this.radioScheduled.checked ? 'scheduled' : undefined);
         const data = { refreshType };
 
         if (refreshType === 'interval') {
@@ -158,8 +165,8 @@ class RefreshSettingsManager {
         }
 
         if (data.refreshType === 'interval') {
-            if (!data.interval || data.interval < 1) {
-                return { valid: false, error: 'Please enter a valid interval' };
+            if (!/^\d+$/.test(String(data.interval || '').trim()) || Number(data.interval) < 1) {
+                return { valid: false, error: 'Enter a whole number, such as 30' };
             }
             if (!data.unit) {
                 return { valid: false, error: 'Please select a time unit' };

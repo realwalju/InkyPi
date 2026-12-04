@@ -176,3 +176,10 @@ mock_display_output/
 # MQTT Dashboard history, written on the device
 /src/config/mqtt_history.json
 /src/config/mqtt_history.json.tmp
+
+# Runtime files written by the reliability features
+src/config/*.bak
+src/config/*.corrupt
+src/config/.*.tmp
+src/static/images/.display_in_progress
+src/static/images/.current_image.tmp.png

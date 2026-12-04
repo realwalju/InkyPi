@@ -102,10 +102,17 @@
                 const response = await fetch(url, {method: method, body: formData});
                 const result = await response.json();
                 // Handle the response
+                if (response.ok && action == "add_to_playlist" && result.schedule_url) {
+                    // Show the new slide in its scene.
+                    sessionStorage.setItem("storedMessage", JSON.stringify({ type: "success", text: result.message }));
+                    window.location.href = result.schedule_url;
+                    return;
+                }
                 if (response.ok) {
                     showResponseModal('success', `Success! ${result.message}`);
                 } else {
                     showResponseModal('failure', `Error!  ${result.error}`);
+                    return;  // keep the sheet open so the name or scene can be fixed
                 }
                 closeModal('scheduleModal');
 
@@ -405,10 +412,10 @@
             <div class="buttons-container">
                 {% if plugin_instance %}
                     <button type="button" onclick="handleAction('update_instance')" class="action-button">Save</button>
-                    <button type="button" onclick="openModal('scheduleModal')" class="action-button right">Save As...</button>
+                    <button type="button" onclick="openModal('scheduleModal')" class="action-button right">Save as new slide…</button>
                 {% else %}
-                    <button type="button" onclick="handleAction()" class="action-button left">Update Now</button>
-                    <button type="button" onclick="openModal('scheduleModal')" class="action-button right">Add to Playlist</button>
+                    <button type="button" onclick="handleAction()" class="action-button left">Show on frame now</button>
+                    <button type="button" onclick="openModal('scheduleModal')" class="action-button right">{% if from_schedule %}Add to {{ selected_scene }}{% else %}Add to a scene{% endif %}</button>
                 {% endif %}
             </div>
         </form>
@@ -439,20 +446,25 @@
     <div id="scheduleModal" class="modal">
         <div class="modal-content">
             <span class="close-button" onclick="closeModal('scheduleModal')">×</span>
-            <h2>Add to Playlist</h2>
+            <h2>{% if plugin_instance %}Save as a new slide{% else %}Add to a scene{% endif %}</h2>
             <div class="separator"></div>
-            <form id="scheduleForm" class="settings-form">
+            <form id="scheduleForm" class="settings-form" onsubmit="return false;">
                 <div class="form-group">
-                    <label for="playlist" class="form-label">Playlist:</label>
+                    <label for="playlist" class="form-label">Scene:</label>
+                    {% if playlists %}
                     <select id="playlist" name="playlist" class="form-input">
                         {% for playlist_name in playlists %}
-                        <option value="{{playlist_name}}">{{playlist_name}}</option>
+                        <option value="{{playlist_name}}" {% if playlist_name == selected_scene %}selected{% endif %}>{{playlist_name}}</option>
                         {% endfor %}
                     </select>
+                    {% else %}
+                    <input type="text" id="playlist" name="playlist" value="Default" class="form-input" maxlength="40">
+                    {% endif %}
                 </div>
                 <div class="form-group">
-                    <label for="instance" class="form-label">Instance Name:</label>
-                    <input type="text" id="instance" name="instance_name" placeholder="Type something..." required class="form-input">
+                    <label for="instance" class="form-label">Slide name:</label>
+                    <input type="text" id="instance" name="instance_name" value="{{ suggested_name }}" maxlength="40" required class="form-input"
+                           title="Letters, numbers and spaces. Shown on the Schedule page.">
                 </div>
 
                 {% set prefix = "add" %}

@@ -49,8 +49,28 @@ def weather_description(code):
     return descriptions.get(code, "Conditions unavailable")
 
 
-def get_weather(settings, tz):
-    result = {"label": str(settings.get("locationName") or "Weather"), "message": "Add a weather location"}
+def _daily_value(daily, key, index):
+    values = daily.get(key) or []
+    return values[index] if index < len(values) else None
+
+
+def _daily_time(daily, key, index, tz):
+    value = _daily_value(daily, key, index)
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment.replace(tzinfo=tz) if moment.tzinfo is None else moment.astimezone(tz)
+
+
+def get_weather(settings, tz, tomorrow=False):
+    """Weather panel data. With tomorrow=True, describes tomorrow instead of right now.
+
+    The raw forecast is kept under "forecast" so the heads-up callouts can reuse
+    it without a second request.
+    """
+    label = str(settings.get("locationName") or "Weather")
+    result = {"label": f"Tomorrow · {label}" if tomorrow else label, "message": "Add a weather location"}
     lat, lon = settings.get("latitude"), settings.get("longitude")
     if lat in (None, "") and lon in (None, ""):
         return result
@@ -65,30 +85,48 @@ def get_weather(settings, tz):
     fahrenheit = settings.get("units", "metric") == "imperial"
     try:
         with requests.get(WEATHER_URL, params={
-            "latitude": lat, "longitude": lon, "timezone": str(tz), "forecast_days": 1,
+            "latitude": lat, "longitude": lon, "timezone": str(tz), "forecast_days": 3,
             "temperature_unit": "fahrenheit" if fahrenheit else "celsius",
+            "wind_speed_unit": "mph" if fahrenheit else "kmh",
             "current": "temperature_2m,apparent_temperature,weather_code",
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "hourly": "temperature_2m,precipitation_probability,precipitation,weather_code,uv_index,wind_gusts_10m",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
+                     "sunrise,sunset,uv_index_max",
         }, timeout=(5, 15)) as response:
             response.raise_for_status()
             payload = response.json()
-        current = payload["current"]
-        temperature = number(current.get("temperature_2m"))
-        if temperature == "—":
-            raise ValueError("Missing current temperature")
         daily = payload.get("daily") or {}
-
-        def first(key):
-            values = daily.get(key) or []
-            return values[0] if values else None
-
-        result.update(
-            message=None, temperature=temperature, unit="°F" if fahrenheit else "°C",
-            description=weather_description(current.get("weather_code")),
-            feels_like=number(current.get("apparent_temperature")),
-            high=number(first("temperature_2m_max")), low=number(first("temperature_2m_min")),
-            rain=number(first("precipitation_probability_max")),
+        day = 1 if tomorrow else 0
+        common = dict(
+            message=None, unit="°F" if fahrenheit else "°C", fahrenheit=fahrenheit, forecast=payload,
+            high=number(_daily_value(daily, "temperature_2m_max", day)),
+            low=number(_daily_value(daily, "temperature_2m_min", day)),
+            rain=number(_daily_value(daily, "precipitation_probability_max", day)),
+            sunset=_daily_time(daily, "sunset", day, tz),
+            sunrise=_daily_time(daily, "sunrise", day, tz),
         )
+        if tomorrow:
+            if common["high"] == "—":
+                raise ValueError("Missing tomorrow's forecast")
+            uv = number(_daily_value(daily, "uv_index_max", day))
+            detail = f"Precip. {common['rain']}%"
+            if uv != "—":
+                detail += f" · UV {uv}"
+            result.update(
+                common, temperature=common["high"],
+                description=weather_description(_daily_value(daily, "weather_code", day)),
+                feels_like=None, detail=detail,
+            )
+        else:
+            current = payload["current"]
+            temperature = number(current.get("temperature_2m"))
+            if temperature == "—":
+                raise ValueError("Missing current temperature")
+            result.update(
+                common, temperature=temperature,
+                description=weather_description(current.get("weather_code")),
+                feels_like=number(current.get("apparent_temperature")),
+            )
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
         logger.warning("Today: weather unavailable")
         result["message"] = "Weather unavailable"
@@ -104,7 +142,25 @@ def _local_datetime(value, tz):
     return value.astimezone(tz)
 
 
-def agenda_events(calendar, now, time_format):
+VIRTUAL_LOCATION_HINTS = ("http://", "https://", "zoom", "meet.google", "teams", "webex", "online", "virtual")
+
+
+def _leave_by(location, begins, now, travel_minutes, time_format):
+    """' · leave 8:35 AM' for in-person events when a travel buffer is set."""
+    location = " ".join(str(location or "").split()).lower()
+    if not travel_minutes or not location or any(hint in location for hint in VIRTUAL_LOCATION_HINTS):
+        return ""
+    if begins <= now:
+        return ""
+    leave = begins - timedelta(minutes=travel_minutes)
+    if leave <= now:
+        return " · leave now"
+    if (leave.date() - now.date()).days > 1:
+        return ""  # later in the week, a departure time is noise
+    return f" · leave {clock_time(leave, time_format)}"
+
+
+def agenda_events(calendar, now, time_format, travel_minutes=0):
     tz = now.tzinfo
     start = datetime.combine(now.date(), time.min, tzinfo=tz)
     horizon = datetime.combine(now.date() + timedelta(days=7), time.min, tzinfo=tz)
@@ -134,8 +190,9 @@ def agenda_events(calendar, now, time_format):
                 when = f"Now · until {clock_time(ends, time_format)}"
             else:
                 when = f"{day} · {clock_time(begins, time_format)}"
+                when += _leave_by(event.get("location"), begins, now, travel_minutes, time_format)
             result.append({
-                "start": begins, "when": when,
+                "start": begins, "end": ends, "all_day": all_day, "when": when,
                 "title": str(event.get("summary") or "Untitled event"),
             })
         except (ValueError, KeyError, TypeError):
@@ -143,10 +200,19 @@ def agenda_events(calendar, now, time_format):
     return result
 
 
-def get_agenda(settings, now, time_format):
+def _travel_minutes(settings):
+    try:
+        return max(0, min(240, int(settings.get("travelMinutes") or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_agenda(settings, now, time_format, tomorrow=False):
+    """Upcoming events. With tomorrow=True, only events taking place tomorrow."""
     urls = list(dict.fromkeys(line.strip() for line in str(settings.get("calendarUrls") or "").splitlines() if line.strip()))
     if not urls:
         return {"events": [], "message": "Add a calendar to see what's next", "warning": ""}
+    travel_minutes = _travel_minutes(settings)
     events, failures = [], 0
     for url in urls[:MAX_CALENDARS]:
         if url.startswith("webcal://"):
@@ -157,13 +223,27 @@ def get_agenda(settings, now, time_format):
             with requests.get(url, timeout=(5, 15)) as response:
                 response.raise_for_status()
                 calendar = icalendar.Calendar.from_ical(response.content)
-            events.extend(agenda_events(calendar, now, time_format))
+            events.extend(agenda_events(calendar, now, time_format, travel_minutes))
         except Exception:
             # ICS links may contain access tokens. Do not put the URL or exception in logs.
             logger.warning("Today: a calendar could not be loaded")
             failures += 1
-    events.sort(key=lambda event: event["start"])
-    message = "" if events else ("Calendar unavailable" if failures else "No upcoming events this week")
+    events.sort(key=lambda event: (not event.get("all_day"), event["start"]) if tomorrow else event["start"])
+    empty = "No upcoming events this week"
+    if tomorrow:
+        tomorrow_start = datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=now.tzinfo)
+        tomorrow_end = tomorrow_start + timedelta(days=1)
+        events = [e for e in events
+                  if (e["start"] < tomorrow_end and e.get("end", e["start"]) > tomorrow_start)
+                  or e["start"] == tomorrow_start]
+        for event in events:
+            when = event["when"].replace("Tomorrow · ", "")
+            if when.startswith("Today · "):
+                # Still under the TOMORROW heading, so say when tonight's late events start.
+                when = when.replace("Today · ", "" if event.get("all_day") else "Tonight · ", 1)
+            event["when"] = when
+        empty = "Nothing on the calendar tomorrow"
+    message = "" if events else ("Calendar unavailable" if failures else empty)
     warning = "Some calendars unavailable" if failures and failures < min(len(urls), MAX_CALENDARS) else ""
     return {"events": events[:MAX_EVENTS], "message": message, "warning": warning}
 

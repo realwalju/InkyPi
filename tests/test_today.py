@@ -145,6 +145,8 @@ def test_settings_template_has_all_saved_fields_and_escapes_topics():
         html = render_template("today/settings.html", mqtt_topics=['room/\"><script>bad</script>'])
     assert '<script>bad</script>' not in html
     assert 'name="sensorTopic3"' in html and 'name="calendarUrls"' in html
+    for field in ("reminderRules", "tomorrowFrom", "travelMinutes", "showHeadsUp"):
+        assert f'name="{field}"' in html and f"'{field}'" in html   # rendered and restored on load
 
 
 @pytest.mark.parametrize("last_plugin", ["github", "screenshot", "todo_list", "unsplash", "wpotd"])

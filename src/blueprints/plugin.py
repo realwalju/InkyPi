@@ -5,9 +5,43 @@ from refresh_task import ManualRefresh, PlaylistRefresh
 import json
 import os
 import logging
+from datetime import datetime
+
+import pytz
 
 logger = logging.getLogger(__name__)
 plugin_bp = Blueprint("plugin", __name__)
+
+
+def _device_tz(device_config):
+    try:
+        return pytz.timezone(device_config.get_config("timezone", default="UTC") or "UTC")
+    except pytz.UnknownTimeZoneError:
+        return pytz.utc
+
+def _unshared_settings(device_config, plugin_instance_obj):
+    """The instance's settings minus values another instance also uses.
+
+    A copied slide shares uploaded files with the original, so cleaning up one must
+    not delete files the other still shows.
+    """
+    in_use = set()
+    for playlist in device_config.get_playlist_manager().playlists:
+        for other in playlist.plugins:
+            if other is plugin_instance_obj:
+                continue
+            for value in (other.settings or {}).values():
+                for item in (value if isinstance(value, list) else [value]):
+                    if isinstance(item, str):
+                        in_use.add(item)
+    settings = {}
+    for key, value in (plugin_instance_obj.settings or {}).items():
+        if isinstance(value, list):
+            settings[key] = [item for item in value if not (isinstance(item, str) and item in in_use)]
+        elif not (isinstance(value, str) and value in in_use):
+            settings[key] = value
+    return settings
+
 
 def _delete_plugin_instance_images(device_config, plugin_instance_obj):
     """Delete all images associated with a plugin instance."""
@@ -25,7 +59,7 @@ def _delete_plugin_instance_images(device_config, plugin_instance_obj):
         plugin_config = device_config.get_plugin(plugin_instance_obj.plugin_id)
         if plugin_config:
             plugin = get_plugin_instance(plugin_config)
-            plugin.cleanup(plugin_instance_obj.settings)
+            plugin.cleanup(_unshared_settings(device_config, plugin_instance_obj))
     except Exception as e:
         logger.warning(f"Error during plugin cleanup for {plugin_instance_obj.plugin_id}: {e}")
 
@@ -55,7 +89,19 @@ def plugin_page(plugin_id):
                 template_params["plugin_instance"] = plugin_instance_name
                 template_params["refresh_settings"] = plugin_instance.refresh
 
-            template_params["playlists"] = playlist_manager.get_playlist_names()
+            scenes = playlist_manager.get_playlist_names()
+            template_params["playlists"] = scenes
+            # Adding from the Schedule page passes ?scene=<name>; otherwise suggest the scene on now.
+            requested = request.args.get('scene')
+            if requested in scenes:
+                selected = requested
+            else:
+                active = playlist_manager.determine_active_playlist(datetime.now(_device_tz(device_config)))
+                selected = active.name if active else (scenes[0] if scenes else "Default")
+            template_params["selected_scene"] = selected
+            template_params["from_schedule"] = requested in scenes
+            template_params["suggested_name"] = playlist_manager.unique_instance_name(
+                plugin_id, plugin_config.get("display_name") or plugin_id)
         except Exception as e:
             logger.exception("EXCEPTION CAUGHT: " + str(e))
             return jsonify({"error": f"An error occurred: {str(e)}"}), 500
@@ -168,7 +214,7 @@ def update_plugin_instance(instance_name):
         plugin_id = form_data.pop("plugin_id")
         plugin_instance = playlist_manager.find_plugin(plugin_id, instance_name)
         if not plugin_instance:
-            return jsonify({"error": f"Plugin instance: {instance_name} does not exist"}), 500
+            return jsonify({"error": f"'{instance_name}' no longer exists. Reload the page."}), 404
 
         # Handle refresh settings if provided
         refresh_settings_json = form_data.pop("refresh_settings", None)
@@ -181,7 +227,13 @@ def update_plugin_instance(instance_name):
                 unit = refresh_settings.get('unit')
                 interval = refresh_settings.get('interval')
                 if unit and interval:
-                    refresh_interval_seconds = calculate_seconds(int(interval), unit)
+                    try:
+                        interval = int(str(interval).strip())
+                    except ValueError:
+                        interval = 0
+                    if interval < 1 or unit not in ("minute", "hour", "day"):
+                        return jsonify({"error": "Enter a whole number of minutes, hours or days"}), 400
+                    refresh_interval_seconds = calculate_seconds(interval, unit)
                     plugin_instance.refresh = {"interval": refresh_interval_seconds}
             elif refresh_type == "scheduled":
                 refresh_time = refresh_settings.get('refreshTime')
@@ -198,7 +250,7 @@ def update_plugin_instance(instance_name):
         device_config.write_config()
     except Exception as e:
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
-    return jsonify({"success": True, "message": f"Updated plugin instance {instance_name}."})
+    return jsonify({"success": True, "message": f"Saved '{instance_name}'."})
 
 @plugin_bp.route('/display_plugin_instance', methods=['POST'])
 def display_plugin_instance():

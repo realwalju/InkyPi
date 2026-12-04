@@ -1,6 +1,8 @@
 import os
 import json
 import logging
+import shutil
+import threading
 from dotenv import load_dotenv
 from model import PlaylistManager, RefreshInfo
 
@@ -27,20 +29,71 @@ class Config:
     plugin_image_dir = os.path.join(BASE_DIR, "static", "images", "plugins")
 
     def __init__(self):
+        self._write_lock = threading.RLock()  # held while the config is changed or saved
         self.config = self.read_config()
         self.plugins_list = self.read_plugins_list()
         self.playlist_manager = self.load_playlist_manager()
         self.refresh_info = self.load_refresh_info()
 
+    @property
+    def backup_file(self):
+        return self.config_file + ".bak"
+
     def read_config(self):
-        """Reads the device config JSON file and returns it as a dictionary."""
+        """Reads the device config JSON file and returns it as a dictionary.
+
+        A power cut during a write used to leave a truncated device.json, and the
+        service then failed on every start. Writes are now atomic, and if the main
+        file still cannot be parsed the last good copy in device.json.bak is used.
+        """
         logger.debug(f"Reading device config from {self.config_file}")
-        with open(self.config_file) as f:
-            config = json.load(f)
+        try:
+            with open(self.config_file) as f:
+                config = json.load(f)
+        except (OSError, ValueError) as e:
+            if not os.path.isfile(self.backup_file):
+                raise
+            logger.error(f"Device config unreadable ({e}); restoring {self.backup_file}")
+            with open(self.backup_file) as f:
+                config = json.load(f)
+            corrupt_copy = self.config_file + ".corrupt"
+            try:
+                if os.path.exists(self.config_file):
+                    os.replace(self.config_file, corrupt_copy)
+                    logger.error(f"Unreadable config kept at {corrupt_copy}")
+            except OSError:
+                pass
+            self._write_json_atomic(self.config_file, config)
 
         logger.debug("Loaded config:\n%s", json.dumps(config, indent=3))
 
         return config
+
+    @staticmethod
+    def _write_json_atomic(path, data):
+        """Write JSON to a temporary file, flush it to disk, then rename it over the target."""
+        directory = os.path.dirname(path) or "."
+        tmp_path = os.path.join(directory, f".{os.path.basename(path)}.tmp")
+        with open(tmp_path, "w") as outfile:
+            json.dump(data, outfile, indent=4)
+            outfile.flush()
+            os.fsync(outfile.fileno())
+        if os.path.exists(path):
+            # Keep the file's permissions: it can hold private calendar links.
+            try:
+                shutil.copymode(path, tmp_path)
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+        if hasattr(os, "O_DIRECTORY"):
+            try:
+                dir_fd = os.open(directory, os.O_DIRECTORY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
 
     def read_plugins_list(self):
         """Reads the plugin-info.json config JSON from each plugin folder. Excludes the base plugin."""
@@ -62,10 +115,21 @@ class Config:
     def write_config(self):
         """Updates the cached config from the model objects and writes to the config file."""
         logger.debug(f"Writing device config to {self.config_file}")
-        self.update_value("playlist_config", self.playlist_manager.to_dict())
-        self.update_value("refresh_info", self.refresh_info.to_dict())
-        with open(self.config_file, 'w') as outfile:
-            json.dump(self.config, outfile, indent=4)
+        # Web requests and the refresh thread both save; serialise under one lock so
+        # json.dump never sees the dict change size mid-write.
+        with self._write_lock:
+            self.update_value("playlist_config", self.playlist_manager.to_dict())
+            self.update_value("refresh_info", self.refresh_info.to_dict())
+            # Keep the previous good file as a fallback before replacing it.
+            if os.path.isfile(self.config_file):
+                try:
+                    with open(self.config_file) as f:
+                        json.load(f)
+                    shutil.copyfile(self.config_file, self.backup_file)
+                    shutil.copymode(self.config_file, self.backup_file)
+                except (OSError, ValueError):
+                    pass
+            self._write_json_atomic(self.config_file, self.config)
 
     def get_config(self, key=None, default={}):
         """Gets the value of a specific configuration key or returns the entire config if none provided."""
@@ -110,14 +174,16 @@ class Config:
 
     def update_config(self, config):
         """Updates the config with the new values provided and writes to the config file."""
-        self.config.update(config)
-        self.write_config()
+        with self._write_lock:
+            self.config.update(config)
+            self.write_config()
 
     def update_value(self, key, value, write=False):
         """Updates a specific key in the configuration with a new value and optionally writes it to the config file."""
-        self.config[key] = value
-        if write:
-            self.write_config()
+        with self._write_lock:
+            self.config[key] = value
+            if write:
+                self.write_config()
 
     def load_env_key(self, key):
         """Loads an environment variable using dotenv and returns its value."""

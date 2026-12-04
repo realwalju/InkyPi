@@ -24,6 +24,20 @@ logger = logging.getLogger(__name__)
 # Global session instance (singleton)
 _HTTP_SESSION: Optional[requests.Session] = None
 
+# (connect, read) seconds used when a caller does not pass its own timeout.
+# Without one, a server that accepts the connection and never answers would
+# block a refresh forever.
+DEFAULT_TIMEOUT = (10, 30)
+
+
+class TimeoutHTTPAdapter(requests.adapters.HTTPAdapter):
+    """HTTPAdapter that applies DEFAULT_TIMEOUT to requests made without a timeout."""
+
+    def send(self, request, **kwargs):
+        if kwargs.get("timeout") is None:
+            kwargs["timeout"] = DEFAULT_TIMEOUT
+        return super().send(request, **kwargs)
+
 
 def get_http_session() -> requests.Session:
     """
@@ -46,7 +60,7 @@ def get_http_session() -> requests.Session:
 
         # Configure connection pool
         # Max 10 connections per host (reasonable for e-ink device)
-        adapter = requests.adapters.HTTPAdapter(
+        adapter = TimeoutHTTPAdapter(
             pool_connections=10,
             pool_maxsize=10,
             max_retries=3,

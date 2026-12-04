@@ -7,7 +7,18 @@
 <div class="form-group">
     <label for="reminder" class="form-label">Reminder:</label>
     <input id="reminder" name="reminder" class="form-input" maxlength="160" placeholder="One thing to remember today">
-    <small>Leave blank to hide. Long reminders are shortened to fit the display.</small>
+    <small>Leave blank to hide. Long reminders are shortened to fit the display. For a note you change often, use the Note box on the home page or <code>POST /api/note</code>.</small>
+</div>
+<div class="form-group">
+    <label for="reminderRules" class="form-label">Recurring reminders:</label>
+    <textarea id="reminderRules" name="reminderRules" class="form-input" rows="4"
+              placeholder="Wed 18:00-23:59: Bins out tonight&#10;Wed 18:00-23:59 every 2 weeks from 2026-12-02: Recycling too&#10;weekdays 07:00-08:30: Pack lunches&#10;1st: Rent is due"></textarea>
+    <small>One per line as <code>when: text</code>. <em>when</em> is <code>daily</code>, <code>weekdays</code>, <code>weekends</code>, day names (<code>Mon,Thu</code> or <code>Mon-Fri</code>), a day of the month (<code>1st</code>, <code>15th</code>, <code>last</code>), an optional time window (<code>18:00-09:00</code> runs past midnight), and an optional <code>every 2 weeks from YYYY-MM-DD</code>. Lines that don't match are skipped. The banner shows two items at most.</small>
+</div>
+<div class="form-group">
+    <label for="tomorrowFrom" class="form-label">Show tomorrow from:</label>
+    <input id="tomorrowFrom" name="tomorrowFrom" class="form-input" type="time" placeholder="19:00">
+    <small>From this time until midnight, Today shows tomorrow's forecast, events, and heads-up. Leave blank to always show today.</small>
 </div>
 
 <h3>Weather</h3>
@@ -33,6 +44,13 @@
     </div>
 </div>
 <div class="form-group">
+    <label for="showHeadsUp" class="form-label">Heads-up line:</label>
+    <select id="showHeadsUp" name="showHeadsUp" class="form-input">
+        <option value="true">Show</option><option value="false">Hide</option>
+    </select>
+    <small>Short callouts from the hourly forecast, such as "Rain 3–6 PM", "Freezing by 6 AM", "UV 7 around 1 PM", or the sunset time.</small>
+</div>
+<div class="form-group">
     <label for="units" class="form-label">Temperature:</label>
     <select id="units" name="units" class="form-input">
         <option value="metric">Celsius (°C)</option><option value="imperial">Fahrenheit (°F)</option>
@@ -50,6 +68,11 @@
     <label for="calendarUrls" class="form-label">Calendar ICS URLs:</label>
     <textarea id="calendarUrls" name="calendarUrls" class="form-input" rows="3" placeholder="One https:// or webcal:// calendar URL per line"></textarea>
     <small>Up to five calendars. Shows the next three events over seven days, including all-day and ongoing events. Uses the timezone and time format in device settings.</small>
+</div>
+<div class="form-group">
+    <label for="travelMinutes" class="form-label">Travel time (minutes):</label>
+    <input id="travelMinutes" name="travelMinutes" class="form-input" type="number" min="0" max="240" placeholder="0">
+    <small>Adds "leave 8:35 AM" to today's and tomorrow's events that have a physical location. Video calls and blank locations are skipped. 0 turns it off.</small>
 </div>
 
 <h3>MQTT readings</h3>
@@ -87,8 +110,9 @@
 
 <script>
     document.addEventListener('DOMContentLoaded', () => {
-        const fields = ['title', 'reminder', 'showWeather', 'locationName', 'latitude', 'longitude',
-            'units', 'showCalendar', 'calendarUrls', 'staleMinutes'];
+        const fields = ['title', 'reminder', 'reminderRules', 'tomorrowFrom', 'showWeather', 'showHeadsUp',
+            'locationName', 'latitude', 'longitude', 'units', 'showCalendar', 'calendarUrls', 'travelMinutes',
+            'staleMinutes'];
         for (let i = 1; i <= 3; i++) {
             for (const name of ['sensorLabel', 'sensorTopic', 'sensorField', 'sensorUnit']) fields.push(name + i);
         }

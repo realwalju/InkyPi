@@ -20,6 +20,8 @@ import logging
 import threading
 import argparse
 from utils.app_utils import generate_startup_image
+from utils.watchdog import start_heartbeat
+from utils.web_security import register_cross_site_guard
 from flask import Flask, request, send_from_directory
 from werkzeug.serving import is_running_from_reloader
 from config import Config
@@ -84,20 +86,32 @@ app.register_blueprint(apikeys_bp)
 # Register blueprints exposed by plugins (such as Plugin Manager)
 register_plugin_blueprints(app)
 
+# The web UI has no login, so refuse state-changing requests that a browser sends
+# from another site (for example a page that silently POSTs to /shutdown).
+# Same-origin requests and clients that send no Origin, such as phone shortcuts
+# and curl, are unaffected.
+register_cross_site_guard(app)
+
 # Register opener for HEIF/HEIC images
 register_heif_opener()
 
 if __name__ == '__main__':
 
-    # start the background refresh task
-    refresh_task.start()
-
     # display default inkypi image on startup
     if device_config.get_config("startup") is True:
         logger.info("Startup flag is set, displaying startup image")
-        img = generate_startup_image(device_config.get_resolution())
-        display_manager.display_image(img)
-        device_config.update_value("startup", False, write=True)
+        try:
+            img = generate_startup_image(device_config.get_resolution())
+            display_manager.display_image(img)
+            device_config.update_value("startup", False, write=True)
+        except Exception:
+            # Keep the web UI available even if the panel is not ready yet.
+            logger.exception("Could not show the startup image")
+
+    # Start the background refresh task after the startup image, so the two never
+    # drive the panel at the same time. Its first check runs straight away.
+    refresh_task.start()
+    start_heartbeat(refresh_task.is_healthy)
 
     try:
         # Run the Flask app
@@ -115,6 +129,8 @@ if __name__ == '__main__':
             except:
                 pass  # Ignore if we can't get the IP
 
-        serve(app, host="0.0.0.0", port=PORT, threads=1)
+        # A few threads keep the status page and note posting responsive while a
+        # Display request waits for a slow render.
+        serve(app, host="0.0.0.0", port=PORT, threads=4)
     finally:
         refresh_task.stop()
