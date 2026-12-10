@@ -177,6 +177,10 @@ mock_display_output/
 /src/config/mqtt_history.json
 /src/config/mqtt_history.json.tmp
 
+# Gaming Desk Companion match history and SQLite journal files
+/src/config/gaming_companion.db
+/src/config/gaming_companion.db-*
+
 # Runtime files written by the reliability features
 src/config/*.bak
 src/config/*.corrupt

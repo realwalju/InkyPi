@@ -263,8 +263,16 @@ def playlists():
     cycle_minutes = max(1, round(cycle_seconds / 60))
     cycle_choices = sorted(set(CYCLE_CHOICES_MINUTES) | {cycle_minutes})
 
+    try:
+        health = current_app.config['REFRESH_TASK'].get_health()
+    except Exception:
+        health = None
+    takeover = health.get("takeover") if isinstance(health, dict) else None
+
     quiet = in_quiet_hours(device_config, now)
-    if quiet:
+    if takeover:
+        status = f"Schedule paused by {takeover.get('label') or 'a plugin'}."
+    elif quiet:
         quiet_end = time_to_minutes((device_config.get_config("quiet_hours", default={}) or {}).get("end"))
         status = f"Quiet hours until {_clock(quiet_end, time_format)}" if quiet_end is not None else "Quiet hours"
     elif active is None:
@@ -282,6 +290,8 @@ def playlists():
 
     if refresh_info.refresh_type == "Playlist" and refresh_info.plugin_instance:
         showing = f"{refresh_info.plugin_instance} · {refresh_info.playlist}"
+    elif refresh_info.refresh_type == "Takeover" and refresh_info.plugin_id:
+        showing = f"{plugins.get(refresh_info.plugin_id, {}).get('display_name') or refresh_info.plugin_id} (active takeover)"
     elif refresh_info.plugin_id:
         showing = f"{plugins.get(refresh_info.plugin_id, {}).get('display_name') or refresh_info.plugin_id} (shown by hand)"
     else:

@@ -421,3 +421,15 @@ def test_cleanup_spares_files_a_copied_slide_still_uses(app):
                         "plugin_settings": {"imageFiles[]": ["/up/b.png"], "fit": "cover"}})
     photos = default.find_plugin("image_upload", "Photos")
     assert _unshared_settings(app.config["DEVICE_CONFIG"], photos) == {"imageFiles[]": ["/up/a.png"]}
+
+
+def test_schedule_page_shows_active_takeover_status(app):
+    app.config["DEVICE_CONFIG"].refresh_info = rt.RefreshInfo(
+        "Takeover", "gaming_companion", _at(0, "12:00").isoformat(), "abc"
+    )
+    app.config["REFRESH_TASK"].get_health.return_value = {
+        "takeover": {"owner": "gaming_companion", "label": "Gaming Desk Companion", "since": 1.0}
+    }
+    page = app.test_client().get("/schedule").get_data(as_text=True)
+    assert "(active takeover)" in page
+    assert "Schedule paused by Gaming Desk Companion." in page

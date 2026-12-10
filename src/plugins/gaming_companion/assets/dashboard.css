@@ -1,0 +1,95 @@
+.companion {
+    width: min(96%, 940px);
+    min-height: auto;
+    margin: clamp(8px, 3vw, 28px) 0;
+    padding: clamp(16px, 4vw, 38px);
+    gap: 18px;
+    color: var(--text-primary);
+    font-family: system-ui, sans-serif;
+    line-height: 1.45;
+}
+.companion [hidden] { display: none; }
+.companion nav, .desk-header, .section-title, .control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    flex-wrap: wrap;
+}
+.companion nav a { color: var(--text-secondary); font-size: .9rem; }
+.companion a:hover { color: var(--text-primary); }
+.desk-header h1 { font-size: clamp(1.7rem, 4vw, 2.65rem); line-height: 1.1; letter-spacing: -.04em; }
+#connection { color: var(--text-secondary); font-size: .9rem; overflow-wrap: anywhere; }
+#connection::before {
+    content: "";
+    display: inline-block;
+    width: .65em;
+    height: .65em;
+    margin-right: .4em;
+    border-radius: 50%;
+    background: currentColor;
+}
+#connection[data-status="connected"]::before { background: var(--accent-primary); }
+#connection[data-status="error"]::before { background: var(--accent-warn); }
+.control {
+    justify-content: flex-start;
+    border-top: 1px solid var(--border-color);
+    padding-top: 18px;
+    gap: 7px 12px;
+}
+.control label { font-size: .94rem; font-weight: 650; }
+.control select, .companion button {
+    border: 1px solid var(--border-light);
+    border-radius: 7px;
+    color: inherit;
+    background: var(--input-bg);
+    padding: 7px 10px;
+    font: inherit;
+    font-size: .88rem;
+    cursor: pointer;
+}
+.companion button:disabled, .control select:disabled { opacity: .6; cursor: default; }
+#mode-help { flex: 1 1 260px; font-size: .88rem; color: var(--text-secondary); }
+#broker-error, #action-status { font-size: .9rem; overflow-wrap: anywhere; }
+#broker-error { color: var(--accent-warn); }
+.reaction {
+    display: flex;
+    align-items: center;
+    gap: clamp(14px, 3vw, 28px);
+    padding: clamp(15px, 3vw, 28px);
+    border: 1px solid var(--border-light);
+    border-radius: 14px;
+    background: var(--bg-primary);
+}
+.reaction img {
+    width: clamp(76px, 20vw, 152px);
+    height: auto;
+    border-radius: 14px;
+    background: white;
+}
+.reaction div { min-width: 0; overflow-wrap: anywhere; }
+.eyebrow { text-transform: uppercase; letter-spacing: .1em; font-weight: 650; font-size: .75rem; color: var(--text-secondary); }
+.reaction h2 { font-size: clamp(1.22rem, 3.6vw, 2.1rem); line-height: 1.13; margin: 5px 0; }
+#recap { font-size: .87rem; color: var(--text-secondary); margin-top: 8px; }
+.desk-section { min-width: 0; border-top: 1px solid var(--border-color); padding-top: 15px; }
+.desk-section h2 { font-size: 1.12rem; line-height: 1.25; }
+.scores, .desk-grid { display: grid; gap: clamp(10px, 2.5vw, 22px); }
+.scores { grid-template-columns: repeat(4, 1fr); margin-top: 12px; }
+.scores dt, .readings dt, .companion th { color: var(--text-secondary); font-size: .85rem; }
+.scores dd { font-size: 1.7rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.desk-grid { grid-template-columns: 1fr 1fr; }
+.match-state { margin-top: 10px; font-size: 1.25rem; font-weight: 650; }
+.readings { margin-top: 10px; }
+.readings div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 4px 0; }
+.readings dd { max-width: 62%; text-align: right; overflow-wrap: anywhere; font-size: .95rem; }
+.companion table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: .9rem; }
+.companion th, .companion td { padding: 7px 3px; border-bottom: 1px solid var(--border-color); text-align: left; }
+.companion th { font-weight: 600; }
+#events { margin-top: 10px; list-style: none; max-height: 19rem; overflow: auto; }
+#events li { padding: 6px 0; border-bottom: 1px solid var(--border-color); font-size: .9rem; overflow-wrap: anywhere; }
+#events time { color: var(--text-secondary); margin-right: 10px; font-variant-numeric: tabular-nums; }
+@media (max-width: 610px) {
+    .desk-grid { grid-template-columns: 1fr; }
+    .reaction { align-items: flex-start; }
+    #mode-help { flex-basis: 100%; }
+}

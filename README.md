@@ -6,6 +6,7 @@ This is [Walton Cheung](https://walju.net)'s fork of [InkyPi](https://github.com
 
 ## What's in this fork
 
+- **Gaming Desk Companion** brings the EE250 Fortnite desk into InkyPi. Follow match events, robot reactions, lighting effects and recaps in the web controller. Choose **Show during matches** to give the companion the frame until the post-match recap ends. [Companion setup and test match](docs/gaming_companion.md)
 - **Today dashboard:** Weather, the next three calendar events, household reminders, and optional MQTT readings on one screen. A heads-up line turns the hourly forecast into callouts such as "Rain 3 PM–6 PM" or "Freezing by 6 AM". In the evening it can switch to tomorrow's forecast and events. Recurring reminders (bin night, alternate weeks, the 1st of the month), notes posted from a phone, and leave-by times for appointments are built in. See the [Today setup guide](docs/today.md).
 - **Built to run unattended:** Failed refreshes retry with backoff and fall through to the next plugin. A stale screen is labelled **Not updated since …**. Hung renders time out, a systemd watchdog restarts a stuck service, and settings survive a power cut mid-save. The home page shows refresh status and errors, and `/api/health` serves the same for uptime monitors. Quiet hours pause refreshes overnight. See [reliability and notes](docs/reliability.md).
 - **Schedule with scenes and slides:** One page shows what's on the frame, a week timeline of which scene shows when, and every scene's slides. Scenes can run on chosen weekdays, overnight windows are handled, and scenes or single slides can be switched off without deleting them. Slides can be dragged to reorder, renamed, copied or moved between scenes, and shown on the frame immediately. A slide whose updates are failing is flagged with the reason. See the [schedule guide](docs/schedule.md).
@@ -21,7 +22,7 @@ This fork retains support for the display hardware handled by InkyPi's installer
 
 ## Install on a Raspberry Pi
 
-Prepare a Raspberry Pi with Raspberry Pi OS, a supported e-ink display, and network access. The [installation guide](docs/installation.md) covers OS imaging and initial network setup.
+Prepare a Raspberry Pi with Raspberry Pi OS and network access. A supported e-ink panel is optional for the web controller and browser preview. The [installation guide](docs/installation.md) covers OS imaging and initial network setup.
 
 ```bash
 git clone https://github.com/realwalju/InkyPi.git

@@ -80,7 +80,7 @@ class WaveshareDisplay(AbstractDisplay):
             if not callable(self.epd_display_init):
                 raise AttributeError("No Init/init method found")
 
-            self.epd_display_init()
+            self._wake_panel()
 
             display_args_spec = inspect.getfullargspec(self.epd_display.display)
         except ModuleNotFoundError:
@@ -99,6 +99,11 @@ class WaveshareDisplay(AbstractDisplay):
                 resolution,
                 write=True)
 
+
+    def _wake_panel(self):
+        # Waveshare drivers return -1 for hardware initialization failures.
+        if self.epd_display_init() == -1:
+            raise OSError("The Waveshare driver could not initialize the panel")
 
     def display_image(self, image, image_settings=[]):
         
@@ -121,7 +126,7 @@ class WaveshareDisplay(AbstractDisplay):
             raise ValueError(f"No image provided.")
 
         # Assume device was in sleep mode.
-        self.epd_display_init()
+        self._wake_panel()
 
         try:
             # Clear residual pixels before updating the image.

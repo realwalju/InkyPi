@@ -107,6 +107,7 @@
                 const dot = document.getElementById('statusDot');
                 const text = document.getElementById('statusText');
                 const problems = document.getElementById('statusProblems');
+                let detectTimer = null;
 
                 function ago(seconds) {
                     if (seconds < 90) return 'just now';
@@ -131,9 +132,17 @@
                         text.textContent = 'Could not reach the device.';
                         return;
                     }
+                    clearTimeout(detectTimer);
+                    detectTimer = null;
+                    if (data.display_mode === 'detecting') {
+                        detectTimer = setTimeout(loadStatus, 2000);
+                    }
                     const now = Date.now() / 1000;
                     const last = data.last_display || {};
                     const parts = [];
+                    if (data.display_mode === 'preview') parts.push('Panel unavailable · Browser preview');
+                    if (data.display_mode === 'detecting') parts.push('Checking for a display');
+                    if (data.takeover) parts.push(`Schedule paused by ${data.takeover.label}`);
                     if (last.refresh_time) {
                         const seconds = now - Date.parse(last.refresh_time) / 1000;
                         parts.push(`Updated ${ago(Math.max(0, seconds))}`);
@@ -146,7 +155,7 @@
 
                     let level = 'ok';
                     if (!data.healthy) level = 'bad';
-                    else if (data.consecutive_failures || data.screen_marked_stale) level = 'warn';
+                    else if (data.display_mode === 'preview' || data.consecutive_failures || data.screen_marked_stale) level = 'warn';
                     dot.className = `status-dot ${level}`;
                     text.textContent = (data.healthy ? '' : 'Refresh loop stopped · ') + parts.join(' · ');
 

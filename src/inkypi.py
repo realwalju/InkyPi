@@ -95,22 +95,24 @@ register_cross_site_guard(app)
 # Register opener for HEIF/HEIC images
 register_heif_opener()
 
-if __name__ == '__main__':
-
-    # display default inkypi image on startup
+def initialize_display():
+    display_manager.initialize()
     if device_config.get_config("startup") is True:
         logger.info("Startup flag is set, displaying startup image")
         try:
             img = generate_startup_image(device_config.get_resolution())
             display_manager.display_image(img)
-            device_config.update_value("startup", False, write=True)
+            if not display_manager.preview_only:
+                device_config.update_value("startup", False, write=True)
         except Exception:
             # Keep the web UI available even if the panel is not ready yet.
             logger.exception("Could not show the startup image")
 
-    # Start the background refresh task after the startup image, so the two never
-    # drive the panel at the same time. Its first check runs straight away.
-    refresh_task.start()
+
+if __name__ == '__main__':
+    # A disconnected panel can hold its busy pin indefinitely. Let Waitress
+    # bind immediately while the refresh worker probes and draws the boot frame.
+    refresh_task.start(before_first_check=initialize_display)
     start_heartbeat(refresh_task.is_healthy)
 
     try:

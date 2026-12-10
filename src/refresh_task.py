@@ -9,6 +9,7 @@ from plugins.plugin_registry import get_plugin_instance
 from utils.image_utils import compute_image_hash
 from utils.stale_badge import add_stale_badge
 from utils.redact import redact_secrets
+from utils.thread_timeout import CallTimeout as RenderTimeout, call_with_timeout
 from utils import household_note
 from model import RefreshInfo, PlaylistManager
 from PIL import Image
@@ -34,15 +35,24 @@ STALE_MIN_SECONDS = 2 * 60 * 60
 # (leaked browsers, a wedged driver); report unhealthy so systemd restarts it.
 MAX_ABANDONED_RENDERS = 3
 
-
-class RenderTimeout(Exception):
-    def __init__(self, message, worker=None):
-        super().__init__(message)
-        self.worker = worker
+# A takeover its owner stops renewing for this long ends by itself, so a crashed or
+# wedged plugin service cannot pause the schedule until the next restart.
+TAKEOVER_LEASE_SECONDS = 15 * 60
 
 
 class SlideRemoved(Exception):
     """The slide being drawn was deleted from the schedule before it finished."""
+
+
+class RefreshSkipped(Exception):
+    """A takeover began or ended while this refresh rendered, so it no longer applies.
+
+    Never counted as a failure.
+    """
+
+
+class RequestReplaced(RuntimeError):
+    """A newer manual update replaced this one before it started."""
 
 
 def in_quiet_hours(device_config, current_dt):
@@ -57,30 +67,6 @@ def in_quiet_hours(device_config, current_dt):
     if start < end:
         return start <= now < end
     return now >= start or now < end
-
-
-def call_with_timeout(fn, timeout, name="render"):
-    """Run fn() in a daemon thread and return its result, or raise RenderTimeout.
-
-    A timed-out thread cannot be killed; it is left to finish in the background.
-    The systemd watchdog restarts the service if the main loop itself gets stuck.
-    """
-    result = {}
-
-    def target():
-        try:
-            result["value"] = fn()
-        except BaseException as e:  # noqa: BLE001 - re-raised in caller
-            result["error"] = e
-
-    worker = threading.Thread(target=target, name=f"inkypi-{name}", daemon=True)
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        raise RenderTimeout(f"{name} did not finish within {int(timeout)} seconds", worker)
-    if "error" in result:
-        raise result["error"]
-    return result.get("value")
 
 
 class _Request:
@@ -126,12 +112,26 @@ class RefreshTask:
         if self.force_next_display:
             logger.warning("The last display update did not finish; repainting on the next refresh")
         self._abandoned = {}  # plugin id -> render thread that timed out but is still running
+        # {"owner", "label", "since" (epoch), "renewed" (monotonic)} while a plugin has taken
+        # over the display and scheduled slides are paused. Replaced, never mutated, so
+        # reads need no lock; writers hold self.condition.
+        self._takeover = None
+        self._takeover_generation = 0  # changes on acquire/release, even for the same owner
+        self._pending_takeover_action = None
 
-    def start(self):
-        """Starts the background thread for refreshing the display."""
-        if not self.thread or not self.thread.is_alive():
+    def start(self, before_first_check=None):
+        """Starts the background thread for refreshing the display.
+
+        before_first_check runs once on that thread before its first check (the startup
+        image), so the two never drive the panel at the same time. A thread restarted
+        later by manual_update does not run it again.
+        """
+        with self.condition:
+            if self.thread and self.thread.is_alive():
+                return
             logger.info("Starting refresh task")
-            self.thread = threading.Thread(target=self._run, name="inkypi-refresh", daemon=True)
+            self.thread = threading.Thread(target=self._run, args=(before_first_check,),
+                                           name="inkypi-refresh", daemon=True)
             self.running = True
             self.thread.start()
 
@@ -147,6 +147,11 @@ class RefreshTask:
     # ------------------------------------------------------------------ loop
 
     def _sleep_time(self):
+        current = self._takeover
+        if current is not None:
+            # Scheduled events are paused. Incoming work and explicit release
+            # wake the worker; otherwise wake when this lease expires.
+            return max(0, current["renewed"] + TAKEOVER_LEASE_SECONDS - time.monotonic())
         interval = self.device_config.get_config("plugin_cycle_interval_seconds", default=60 * 60)
         sleep = interval
         # After an early wake (a settings save, a manual update) sleep only until the
@@ -183,13 +188,21 @@ class RefreshTask:
             sleep = 1
         return max(1, sleep)
 
-    def _run(self):
+    def _run(self, before_first_check=None):
         """Background loop: wait for the cycle interval or a manual request, then refresh.
 
         The condition lock is held only while waiting and picking up work, never
         while a plugin renders, so the web UI stays responsive during a slow
         refresh. Exceptions are recorded and never end the loop.
         """
+        if before_first_check:
+            self.busy_since = time.monotonic()
+            try:
+                before_first_check()
+            except Exception:
+                logger.exception("Could not show the startup image")
+            finally:
+                self.busy_since = None
         first_pass = True
         while True:
             request = None
@@ -197,21 +210,30 @@ class RefreshTask:
                 with self.condition:
                     # Check straight away after boot: the panel may be showing data
                     # from before a power cut.
-                    if self._pending_request is None and self.running and not first_pass:
+                    if (self.running and not first_pass and not self._recheck_soon
+                            and self._pending_request is None and self._pending_takeover_action is None):
                         self.condition.wait(timeout=self._sleep_time())
                     first_pass = False
                     if not self.running:
                         break
+                    self._expire_takeover_locked()
                     request = self._pending_request
                     self._pending_request = None
+                    action = self._pending_takeover_action
+                    self._pending_takeover_action = None
+                    generation = self._takeover_generation
 
                 self.last_loop_at = time.time()
                 self.busy_since = time.monotonic()
                 if request:
                     logger.info("Manual update requested")
                     self._refresh(request.action)
+                elif action is not None:
+                    self._refresh(action, generation=generation, takeover=True)
                 else:
                     self._playlist_cycle()
+            except RefreshSkipped:
+                logger.debug("Discarding superseded refresh")
             except Exception as e:
                 logger.exception("Exception during refresh")
                 if request:
@@ -227,9 +249,15 @@ class RefreshTask:
                 self._pending_request.error = RuntimeError("Refresh task stopped")
                 self._pending_request.done.set()
                 self._pending_request = None
+            self._clear_takeover_locked()
 
     def _playlist_cycle(self):
-        self._recheck_soon = False
+        with self.condition:
+            self._expire_takeover_locked()
+            self._recheck_soon = False
+            if self._takeover is not None:
+                return
+            generation = self._takeover_generation
         if self.device_config.get_config("log_system_stats"):
             self.log_system_stats()
 
@@ -239,7 +267,7 @@ class RefreshTask:
         if in_quiet_hours(self.device_config, current_dt):
             logger.info("Quiet hours, skipping scheduled refresh")
             return
-        self._expire_household_note(current_dt)
+        self._expire_household_note(current_dt, generation)
         logger.info(f"Running interval refresh check. | current_time: {current_dt.strftime('%Y-%m-%d %H:%M:%S')}")
 
         playlist, plugin_instance = self._determine_next_plugin(playlist_manager, latest_refresh, current_dt)
@@ -256,20 +284,20 @@ class RefreshTask:
                 if plugin_instance is None:
                     break
             try:
-                self._refresh(PlaylistRefresh(playlist, plugin_instance), current_dt)
+                self._refresh(PlaylistRefresh(playlist, plugin_instance), current_dt, generation)
                 return
-            except SlideRemoved as e:
+            except (SlideRemoved, RefreshSkipped) as e:
                 logger.info(str(e))  # the schedule changed; the change woke a re-check
                 return
             except Exception as e:
                 last_error = e
                 logger.error(f"Refresh failed for '{plugin_instance.name}': {redact_secrets(e)}")
         self.consecutive_failures += 1
-        self._mark_stale_if_needed(current_dt)
+        self._mark_stale_if_needed(current_dt, generation)
         if last_error:
             raise last_error
 
-    def _expire_household_note(self, current_dt):
+    def _expire_household_note(self, current_dt, generation):
         """Clear a note whose time is up, and repaint Today if it is on screen."""
         try:
             if not household_note.expire_if_due(self.device_config):
@@ -281,14 +309,17 @@ class RefreshTask:
             instance = playlist.find_plugin("today", info.plugin_instance) if playlist else None
             if instance:
                 logger.info("Household note expired; repainting Today")
-                self._refresh(PlaylistRefresh(playlist, instance, force=True), current_dt)
+                self._refresh(PlaylistRefresh(playlist, instance, force=True), current_dt, generation)
+        except RefreshSkipped:
+            return
         except Exception as e:
             logger.warning(f"Could not remove the expired note from the screen: {redact_secrets(e)}")
 
-    def _refresh(self, refresh_action, current_dt=None):
+    def _refresh(self, refresh_action, current_dt=None, generation=None, takeover=False):
         """Generate an image for refresh_action, display it if it changed, and record the outcome."""
         current_dt = current_dt or self._get_current_datetime()
         key = refresh_action.status_key()
+        self._validate_generation(generation)
         try:
             plugin_config = self.device_config.get_plugin(refresh_action.get_plugin_id())
             if plugin_config is None:
@@ -319,7 +350,12 @@ class RefreshTask:
 
             latest_refresh = self.device_config.get_refresh_info()
             refresh_info = refresh_action.get_refresh_info()
+            if takeover:
+                refresh_info["refresh_type"] = "Takeover"
             refresh_info.update({"refresh_time": current_dt.isoformat(), "image_hash": image_hash})
+            # Once a panel write starts the driver must finish it. Check after
+            # the potentially slow render and hash, before committing its result.
+            self._validate_generation(generation)
             if image_hash != latest_refresh.image_hash or self.stale_marked or self.force_next_display:
                 logger.info(f"Updating display. | refresh_info: {refresh_info}")
                 self._set_painting_marker(True)
@@ -331,15 +367,19 @@ class RefreshTask:
                     self.force_next_display = True
                     raise
                 self.force_next_display = False
-                self._set_painting_marker(False)
+                # A preview-only write leaves the real panel unchanged. Keep
+                # the marker so the first refresh after a restart repaints it.
+                if getattr(self.display_manager, "preview_only", False) is not True:
+                    self._set_painting_marker(False)
             else:
                 logger.info(f"Image already displayed, skipping refresh. | refresh_info: {refresh_info}")
 
             self.device_config.refresh_info = RefreshInfo(**refresh_info)
             self.device_config.write_config()
-        except SlideRemoved:
+        except (SlideRemoved, RefreshSkipped):
             raise  # not the plugin's fault
         except Exception as e:
+            self._validate_generation(generation)
             self._record_failure(key, e)
             raise
         self._record_success(key)
@@ -410,7 +450,7 @@ class RefreshTask:
     def _key_str(key):
         return "/".join(str(key.get(k) or "") for k in ("playlist", "plugin_id", "plugin_instance"))
 
-    def _mark_stale_if_needed(self, current_dt):
+    def _mark_stale_if_needed(self, current_dt, generation=None):
         """Stamp the current screen with 'not updated since' once it is clearly out of date."""
         if self.stale_marked:
             return
@@ -433,12 +473,15 @@ class RefreshTask:
                 current = img.copy()
             time_format = self.device_config.get_config("time_format", default="12h")
             badged = add_stale_badge(current, latest, current_dt, time_format)
+            self._validate_generation(generation)
             logger.warning(f"Display has not updated since {latest.isoformat()}; marking it as out of date")
             self.display_manager.display_image(badged)
             self.stale_marked = True
             refresh_info = self.device_config.get_refresh_info()
             refresh_info.screen_marked_stale = True
             self.device_config.write_config()
+        except RefreshSkipped:
+            return
         except Exception:
             logger.exception("Could not mark the display as out of date")
 
@@ -460,6 +503,10 @@ class RefreshTask:
         busy_since = self.busy_since
         with self._status_lock:
             instances = [dict(status) for status in self.instance_status.values()]
+        with self.condition:
+            self._expire_takeover_locked()
+            takeover = ({k: self._takeover[k] for k in ("owner", "label", "since")}
+                        if self._takeover else None)
         return {
             "healthy": self.is_healthy(),
             "running": self.running,
@@ -471,12 +518,67 @@ class RefreshTask:
             "next_check_seconds": self._sleep_time(),
             "screen_marked_stale": self.stale_marked,
             "last_display": refresh_info.to_dict(),
+            "takeover": takeover,
             "last_success": self.last_success,
             "last_error": self.last_error,
             "instances": sorted(instances, key=lambda s: -(s.get("last_error") or 0)),
         }
 
     # ---------------------------------------------------------------- public
+
+    def _clear_takeover_locked(self):
+        self._takeover = None
+        self._pending_takeover_action = None
+        self._takeover_generation += 1
+        self._recheck_soon = True
+        self.condition.notify_all()
+
+    def _expire_takeover_locked(self):
+        if self._takeover and time.monotonic() - self._takeover["renewed"] >= TAKEOVER_LEASE_SECONDS:
+            logger.info("Display takeover expired for %s", self._takeover["owner"])
+            self._clear_takeover_locked()
+
+    def _validate_generation(self, generation):
+        if generation is None:  # Explicit manual displays are always allowed.
+            return
+        with self.condition:
+            self._expire_takeover_locked()
+            if generation != self._takeover_generation or self._pending_request:
+                raise RefreshSkipped("Display ownership changed or a manual display is waiting")
+
+    def begin_takeover(self, owner, label):
+        """Pause scheduled slides for an owner, or renew its existing lease."""
+        with self.condition:
+            self._expire_takeover_locked()
+            if self._takeover:
+                if self._takeover["owner"] != owner:
+                    return False
+                self._takeover = {**self._takeover, "renewed": time.monotonic()}
+            else:
+                self._takeover = {"owner": owner, "label": label, "since": time.time(),
+                                  "renewed": time.monotonic()}
+                self._takeover_generation += 1
+                self.condition.notify_all()
+            return True
+
+    def request_takeover_update(self, owner, refresh_action):
+        """Queue the owner's latest image request without waiting for the panel."""
+        with self.condition:
+            self._expire_takeover_locked()
+            if not self._takeover or self._takeover["owner"] != owner or self._pending_request:
+                return False
+            self._pending_takeover_action = refresh_action
+            self.condition.notify_all()
+            return True
+
+    def end_takeover(self, owner):
+        """Discard outstanding work for this owner and re-check the schedule."""
+        with self.condition:
+            self._expire_takeover_locked()
+            if not self._takeover or self._takeover["owner"] != owner:
+                return False
+            self._clear_takeover_locked()
+            return True
 
     def manual_update(self, refresh_action, timeout=MANUAL_UPDATE_TIMEOUT_SECONDS):
         """Ask the background thread to refresh now and wait for the result."""
@@ -490,9 +592,10 @@ class RefreshTask:
         with self.condition:
             if self._pending_request:
                 # A newer request replaces one that has not started yet.
-                self._pending_request.error = RuntimeError("Replaced by a newer update request")
+                self._pending_request.error = RequestReplaced("Replaced by a newer update request")
                 self._pending_request.done.set()
             self._pending_request = request
+            self._pending_takeover_action = None
             self.condition.notify_all()
 
         if not request.done.wait(timeout):
@@ -537,8 +640,10 @@ class RefreshTask:
         previous_playlist = latest_refresh_info.playlist if latest_refresh_info.refresh_type == "Playlist" else None
         if previous_playlist and previous_playlist != playlist.name:
             should_refresh = True
-        if self.force_next_display:
-            should_refresh = True  # the panel may be blank after an interrupted update
+        # Restore the current scene after an interrupted write or takeover,
+        # even if the saved image has a recent timestamp.
+        if self.force_next_display or latest_refresh_info.refresh_type == "Takeover":
+            should_refresh = True
 
         if not should_refresh:
             latest_refresh_str = latest_refresh_dt.strftime('%Y-%m-%d %H:%M:%S') if latest_refresh_dt else "None"

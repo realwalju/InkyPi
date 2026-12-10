@@ -29,6 +29,9 @@ def health():
     refresh_task = current_app.config['REFRESH_TASK']
     device_config = current_app.config['DEVICE_CONFIG']
     data = refresh_task.get_health()
+    display_manager = current_app.config.get('DISPLAY_MANAGER')
+    if display_manager is not None:
+        data["display_mode"] = display_manager.mode
 
     try:
         from plugins.plugin_registry import PLUGIN_LOAD_ERRORS
@@ -144,7 +147,7 @@ def main_page():
 @main_bp.route('/api/current_image')
 def get_current_image():
     """Serve current_image.png with conditional request support (If-Modified-Since)."""
-    image_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static', 'images', 'current_image.png')
+    image_path = current_app.config['DEVICE_CONFIG'].current_image_file
     
     if not os.path.exists(image_path):
         return jsonify({"error": "Image not found"}), 404

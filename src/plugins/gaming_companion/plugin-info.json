@@ -1,0 +1,6 @@
+{
+    "id": "gaming_companion",
+    "display_name": "Gaming Desk Companion",
+    "class": "GamingCompanion",
+    "repository": "https://github.com/realwalju/InkyPi"
+}

@@ -15,6 +15,8 @@ This build is meant to run for months without attention. This page covers what i
 
 ## Checking on the device
 
+The web controller works with the display unplugged. Open `http://<your-pi>.local` as usual. If the driver cannot detect the panel or times out, the home page shows **Panel unavailable · Browser preview**. Scheduled slides and **Display** actions then update the browser preview. InkyPi uses the saved panel dimensions, or 800 × 480 on a fresh installation. To resume physical updates, shut down the Pi, reconnect the panel, and start it again.
+
 The home page shows a status line under the preview: when the display last updated, with which plugin, and whether a retry is pending. Failing plugins, MQTT connection errors, low storage, and a hot CPU are listed underneath in red.
 
 The same information is available as JSON at `http://<your-pi>/api/health`. It returns HTTP 503 when the refresh loop is stopped or stuck, so an uptime monitor such as Uptime Kuma can watch that URL. Error messages on the home page and in `/api/health` show only the host of a failing link; API keys, private calendar links, and feed tokens are removed.

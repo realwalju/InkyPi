@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Gaming Desk Companion · InkyPi</title>
+    <script>
+        (function() {
+            const theme = localStorage.getItem('inkypi-theme') ||
+                         (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            if (theme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles/main.css') }}">
+    <link rel="stylesheet" href="{{ url_for('gaming_companion.static', filename='dashboard.css') }}">
+    <script defer src="{{ url_for('static', filename='scripts/dark_mode.js') }}"></script>
+    <script defer src="{{ url_for('gaming_companion.static', filename='dashboard.js') }}"></script>
+</head>
+<body>
+<main class="frame companion" id="desk"
+      data-state-url="{{ url_for('gaming_companion.state') }}"
+      data-configure-url="{{ url_for('gaming_companion.configure') }}"
+      data-reset-url="{{ url_for('gaming_companion.reset') }}"
+      data-face-url="{{ url_for('gaming_companion.face', mood='MOOD') }}">
+    <nav aria-label="Controller navigation">
+        <a href="{{ url_for('main.main_page') }}">← Home</a>
+        <a href="{{ url_for('plugin.plugin_page', plugin_id='gaming_companion') }}">Plugin settings</a>
+    </nav>
+    <header class="desk-header">
+        <h1>Gaming Desk Companion</h1>
+        <span id="connection" role="status">Loading…</span>
+    </header>
+    <div class="control">
+        <label for="service-mode">Companion mode</label>
+        <select id="service-mode" aria-describedby="mode-help" disabled>
+            {% for value, label in [('off', 'Off'), ('listen', 'Listen only'), ('auto', 'Show during matches')] %}
+            <option value="{{ value }}" {% if mode == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <p id="mode-help"></p>
+    </div>
+    <p id="broker-error" hidden></p>
+    <p id="action-status" role="status" hidden></p>
+    <noscript>Enable JavaScript to view live updates and change companion settings.</noscript>
+
+    <section class="reaction" aria-label="Current reaction">
+        <img id="robot" src="{{ url_for('gaming_companion.face', mood='neutral') }}"
+             width="152" height="152" alt="Desk companion robot">
+        <div>
+            <p class="eyebrow" id="mood">Companion</p>
+            <h2 id="message">Waiting for the companion…</h2>
+            <p id="recap" hidden></p>
+        </div>
+    </section>
+
+    <section class="desk-section" aria-labelledby="session-heading">
+        <h2 id="session-heading">This session</h2>
+        <dl class="scores">
+            <div><dt>Games</dt><dd id="games">—</dd></div>
+            <div><dt>Wins</dt><dd id="wins">—</dd></div>
+            <div><dt>Elims</dt><dd id="elims">—</dd></div>
+            <div><dt>Tilts</dt><dd id="tilts">—</dd></div>
+        </dl>
+    </section>
+
+    <div class="desk-grid">
+        <section class="desk-section" aria-labelledby="match-heading">
+            <h2 id="match-heading">Current match</h2>
+            <p class="match-state" id="match-state">—</p>
+            <dl class="readings">
+                <div><dt>Elims</dt><dd id="match-elims">—</dd></div>
+                <div><dt>Knocks</dt><dd id="match-knocks">—</dd></div>
+                <div><dt>Reboots</dt><dd id="match-reboots">—</dd></div>
+                <div><dt>PC activity</dt><dd id="activity">—</dd></div>
+            </dl>
+        </section>
+        <section class="desk-section" aria-labelledby="room-heading">
+            <h2 id="room-heading">Desk sensors</h2>
+            <dl class="readings">
+                <div><dt>Room temperature</dt><dd id="temperature">—</dd></div>
+                <div><dt>Vibration in last 5 s</dt><dd id="vibration">—</dd></div>
+                <div><dt>Last reading</dt><dd id="sensor-age">—</dd></div>
+                <div><dt>Devices</dt><dd id="devices">—</dd></div>
+            </dl>
+        </section>
+    </div>
+    <section class="desk-section" aria-labelledby="matches-heading">
+        <div class="section-title"><h2 id="matches-heading">Recent matches</h2>
+            <button id="reset" type="button" disabled>Reset stats</button>
+        </div>
+        <table>
+            <thead><tr><th>Match</th><th>Result</th><th>Elims</th><th>Knocks</th><th>Duration</th></tr></thead>
+            <tbody id="matches"><tr><td colspan="5">No matches recorded.</td></tr></tbody>
+        </table>
+    </section>
+    <section class="desk-section" aria-labelledby="events-heading">
+        <h2 id="events-heading">Recent events</h2>
+        <ol id="events"><li>No events received.</li></ol>
+    </section>
+</main>
+</body>
+</html>

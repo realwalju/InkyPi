@@ -252,6 +252,12 @@ def update_plugin_instance(instance_name):
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
     return jsonify({"success": True, "message": f"Saved '{instance_name}'."})
 
+def _display_updated():
+    manager = current_app.config.get('DISPLAY_MANAGER')
+    message = "Browser preview updated" if getattr(manager, "preview_only", False) is True else "Display updated"
+    return jsonify({"success": True, "message": message}), 200
+
+
 @plugin_bp.route('/display_plugin_instance', methods=['POST'])
 def display_plugin_instance():
     device_config = current_app.config['DEVICE_CONFIG']
@@ -276,7 +282,7 @@ def display_plugin_instance():
     except Exception as e:
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
 
-    return jsonify({"success": True, "message": "Display updated"}), 200
+    return _display_updated()
 
 @plugin_bp.route('/update_now', methods=['POST'])
 def update_now():
@@ -307,4 +313,4 @@ def update_now():
         logger.exception(f"Error in update_now: {str(e)}")
         return jsonify({"error": f"An error occurred: {str(e)}"}), 500
 
-    return jsonify({"success": True, "message": "Display updated"}), 200
+    return _display_updated()

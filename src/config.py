@@ -167,8 +167,8 @@ class Config:
         return next((plugin for plugin in self.plugins_list if plugin['id'] == plugin_id), None)
 
     def get_resolution(self):
-        """Returns the display resolution as a tuple (width, height) from the configuration."""
-        resolution = self.get_config("resolution")
+        """Return the saved panel dimensions, or a preview size until first detection."""
+        resolution = self.get_config("resolution") or (800, 480)
         width, height = resolution
         return (int(width), int(height))
 

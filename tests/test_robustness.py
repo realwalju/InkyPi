@@ -694,3 +694,139 @@ def test_settings_saved_during_a_render_trigger_a_prompt_recheck(tmp_path):
     assert task._sleep_time() == 1
     task._playlist_cycle()
     assert task._sleep_time() > 60
+
+
+# ------------------------------------------------------------- display takeover
+
+def test_takeover_supersedes_scheduled_render_then_restores_scene(tmp_path, plugins):
+    rendering, release = threading.Event(), threading.Event()
+    companion_shown, scene_shown = threading.Event(), threading.Event()
+
+    def render_slide(_):
+        rendering.set()
+        assert release.wait(5)
+        return _image("blue")
+
+    config = FakeConfig(tmp_path, [_playlist("slide")])
+    config.write_config = lambda: (companion_shown if config.refresh_info.refresh_type == "Takeover"
+                                   else scene_shown).set()
+    plugins["slide"] = FakePlugin(render_slide)
+    plugins["game"] = FakePlugin(lambda settings: _image(settings["color"]))
+    display = FakeDisplay(config)
+    task = rt.RefreshTask(config, display)
+    task.start()
+    try:
+        assert rendering.wait(5)
+        assert task.begin_takeover("game", "Gaming")
+        assert not task.begin_takeover("other", "Other")
+        assert not task.end_takeover("other")
+        assert task.request_takeover_update("game", rt.ManualRefresh("game", {"color": "black"}))
+        assert task.request_takeover_update("game", rt.ManualRefresh("game", {"color": "red"}))
+        release.set()
+        assert companion_shown.wait(5)
+        assert plugins["game"].calls == 1
+        assert task.get_health()["takeover"]["label"] == "Gaming"
+        assert task.end_takeover("game")
+        assert scene_shown.wait(5)  # the previous render was just written, with a 1h interval
+        assert [image.getpixel((0, 0)) for image in display.images] == [(255, 0, 0), (0, 0, 255)]
+        assert task.get_health()["takeover"] is None and task.last_error is None
+        assert config.refresh_info.refresh_type == "Playlist"
+    finally:
+        release.set()
+        task.stop()
+
+
+def test_same_owner_cannot_show_frame_from_an_earlier_takeover(tmp_path, plugins):
+    rendering, release, written = threading.Event(), threading.Event(), threading.Event()
+    config = FakeConfig(tmp_path)
+    config.write_config = written.set
+
+    def render(settings):
+        if settings["color"] == "red":
+            rendering.set()
+            assert release.wait(5)
+        return _image(settings["color"])
+
+    plugins["game"] = FakePlugin(render)
+    display = FakeDisplay(config)
+    task = rt.RefreshTask(config, display)
+    task.begin_takeover("game", "Gaming")
+    task.request_takeover_update("game", rt.ManualRefresh("game", {"color": "red"}))
+    task.start()
+    try:
+        assert rendering.wait(5)
+        assert task.end_takeover("game")
+        assert not task.request_takeover_update("game", rt.ManualRefresh("game", {}))
+        assert task.begin_takeover("game", "Gaming")
+        task.request_takeover_update("game", rt.ManualRefresh("game", {"color": "blue"}))
+        release.set()
+        assert written.wait(5)
+        assert [image.getpixel((0, 0)) for image in display.images] == [(0, 0, 255)]
+        assert task.last_error is None
+    finally:
+        release.set()
+        task.stop()
+
+
+def test_manual_display_has_priority_over_queued_takeover_during_startup(tmp_path, plugins):
+    startup, release = threading.Event(), threading.Event()
+    plugins["game"] = FakePlugin(lambda _: _image("blue"))
+    plugins["chosen"] = FakePlugin(lambda _: _image("red"))
+    config = FakeConfig(tmp_path, [_playlist("game")])
+    task = rt.RefreshTask(config, FakeDisplay(config))
+    task.begin_takeover("game", "Gaming")
+
+    def startup_image():
+        startup.set()
+        assert release.wait(5)
+
+    task.start(before_first_check=startup_image)
+    try:
+        assert startup.wait(5)
+        action = rt.ManualRefresh("game", {})
+        assert task.request_takeover_update("game", action)
+        caller = threading.Thread(target=task.manual_update, args=(rt.ManualRefresh("chosen", {}), 5))
+        caller.start()
+        with task.condition:
+            assert task.condition.wait_for(lambda: task._pending_request is not None, timeout=5)
+        assert not task.request_takeover_update("game", action)
+        release.set()
+        caller.join(5)
+        assert not caller.is_alive() and config.refresh_info.plugin_id == "chosen"
+        assert plugins["game"].calls == 0
+    finally:
+        release.set()
+        task.stop()
+
+
+def test_abandoned_takeover_expires_and_restores_the_schedule(tmp_path, plugins, monkeypatch):
+    monkeypatch.setattr(rt, "TAKEOVER_LEASE_SECONDS", 0.5)
+    restored = threading.Event()
+    config = FakeConfig(tmp_path, [_playlist("slide")])
+    config.write_config = lambda: restored.set() if config.refresh_info.refresh_type == "Playlist" else None
+    plugins["slide"] = FakePlugin(lambda _: _image("white"))
+    plugins["game"] = FakePlugin(lambda _: _image("black"))
+    display = FakeDisplay(config)
+    task = rt.RefreshTask(config, display)
+    task.begin_takeover("game", "Gaming")
+    task.request_takeover_update("game", rt.ManualRefresh("game", {}))
+    task.start()
+    try:
+        assert restored.wait(5)
+        assert [image.getpixel((0, 0)) for image in display.images] == [(0, 0, 0), (255, 255, 255)]
+        assert task.get_health()["takeover"] is None
+    finally:
+        task.stop()
+
+
+def test_preview_only_frame_repaints_on_restart_with_panel(tmp_path, plugins):
+    plugins["slide"] = FakePlugin(lambda _: _image())
+    config = FakeConfig(tmp_path, [_playlist("slide")])
+    display = FakeDisplay(config)
+    display.preview_only = True
+    rt.RefreshTask(config, display)._playlist_cycle()
+    assert (tmp_path / ".display_in_progress").exists()
+    display.preview_only = False
+    rt.RefreshTask(config, display)._playlist_cycle()
+    assert len(display.images) == 2
+    assert not (tmp_path / ".display_in_progress").exists()
