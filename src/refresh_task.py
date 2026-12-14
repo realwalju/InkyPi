@@ -346,6 +346,12 @@ class RefreshTask:
                 raise
             if not isinstance(image, Image.Image):
                 raise RuntimeError(f"{refresh_action.get_plugin_id()} did not produce an image")
+            if not getattr(refresh_action, "updates_display", True):
+                self._validate_generation(generation)
+                logger.info(f"Updated cached slide without changing display. | key: {key}")
+                self.device_config.write_config()
+                self._record_success(key, displayed=False)
+                return
             image_hash = compute_image_hash(image)
 
             latest_refresh = self.device_config.get_refresh_info()
@@ -409,10 +415,11 @@ class RefreshTask:
         except Exception:
             return False
 
-    def _record_success(self, key):
+    def _record_success(self, key, displayed=True):
         now = time.time()
-        self.consecutive_failures = 0
-        self.stale_marked = False
+        if displayed:
+            self.consecutive_failures = 0
+            self.stale_marked = False
         self.last_success = {"time": now, **key}
         with self._status_lock:
             status = self.instance_status.setdefault(self._key_str(key), {**key})
@@ -677,6 +684,8 @@ class RefreshTask:
 class RefreshAction:
     """Base class for a refresh action. Subclasses should override the methods below."""
 
+    updates_display = True
+
     def execute(self, plugin, device_config, current_dt):
         """Perform a refresh operation and return the updated image."""
         raise NotImplementedError("Subclasses must implement the execute method.")
@@ -725,12 +734,17 @@ class PlaylistRefresh(RefreshAction):
     Attributes:
         playlist: The playlist object associated with the refresh.
         plugin_instance: The plugin instance to refresh.
+        force: Re-render even if the slide's cached image is not due yet.
+        display: Push the rendered image to the screen; when False, only the
+            slide's cached image and timestamp are updated.
     """
 
-    def __init__(self, playlist, plugin_instance, force=False):
+    def __init__(self, playlist, plugin_instance, force=False, display=True):
         self.playlist = playlist
         self.plugin_instance = plugin_instance
         self.force = force
+        self.display = bool(display)
+        self.updates_display = self.display
 
     def get_refresh_info(self):
         """Return refresh metadata as a dictionary."""

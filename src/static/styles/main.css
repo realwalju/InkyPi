@@ -1246,6 +1246,29 @@ html[data-theme="dark"] .settings-button.dark-mode-toggle::before {
 .status-dot.warn { background-color: #d9a400; }
 .status-dot.bad { background-color: var(--failure-color); }
 
+.status-refresh-button {
+    margin-left: auto;
+    flex-shrink: 0;
+    background: var(--button-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, opacity 0.2s ease;
+}
+
+.status-refresh-button:hover:not(:disabled) {
+    background: var(--button-hover);
+}
+
+.status-refresh-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
 .status-problems {
     margin: 4px 0 8px;
     padding-left: 18px;
@@ -1418,6 +1441,16 @@ html[data-theme="dark"] {
 .pill-button:disabled {
     opacity: 0.5;
     cursor: default;
+}
+
+.pill-button.pill-secondary {
+    background-color: var(--button-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
+.pill-button.pill-secondary:hover:not(:disabled) {
+    background-color: var(--button-hover);
 }
 
 .cycle-control {
@@ -1822,6 +1855,40 @@ html[data-theme="dark"] {
     overflow: hidden;
 }
 
+.refresh-slide-button {
+    border: none;
+    background: none;
+    color: var(--text-secondary);
+    font-size: 1.2rem;
+    line-height: 1;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.refresh-slide-button:hover:not(:disabled) {
+    background: var(--button-hover);
+    color: var(--text-primary);
+}
+
+.refresh-slide-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.refresh-slide-button.is-busy {
+    color: var(--accent-primary);
+    opacity: 1;
+    cursor: wait;
+    animation: spin 0.9s linear infinite;
+}
+
 .more-button {
     border: none;
     background: none;
@@ -2087,6 +2154,11 @@ html[data-theme="dark"] {
 
     .slide-thumb.is-icon {
         padding: 4px;
+    }
+
+    .refresh-slide-button {
+        width: 32px;
+        height: 32px;
     }
 
     .more-button {

@@ -1,18 +1,21 @@
 """Schedule page: scenes (playlists) with days and on/off switches, and slides (plugin instances)."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import pytz
 from flask import Flask
 from jinja2 import ChoiceLoader, FileSystemLoader
+from PIL import Image
 
 import refresh_task as rt
 from config import Config
 from model import Playlist, PlaylistManager, normalize_days, time_to_minutes
+from plugins.plugin_registry import PLUGIN_CLASSES
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 TZ = pytz.timezone("America/Los_Angeles")
@@ -433,3 +436,197 @@ def test_schedule_page_shows_active_takeover_status(app):
     page = app.test_client().get("/schedule").get_data(as_text=True)
     assert "(active takeover)" in page
     assert "Schedule paused by Gaming Desk Companion." in page
+
+
+def test_schedule_and_home_pages_render_manual_refresh_controls(app):
+    from blueprints.apikeys import apikeys_bp
+    from blueprints.settings import settings_bp
+
+    app.register_blueprint(apikeys_bp)
+    app.register_blueprint(settings_bp)
+    client = app.test_client()
+
+    schedule_html = client.get("/schedule").get_data(as_text=True)
+    assert 'id="refreshNowButton"' in schedule_html
+    assert 'id="refreshNowButton" disabled' not in schedule_html
+    assert 'class="refresh-slide-button"' in schedule_html
+    assert 'data-action="refreshBg"' in schedule_html
+    assert '"/api/refresh"' in schedule_html
+
+    home_html = client.get("/").get_data(as_text=True)
+    assert 'id="refreshDisplayButton"' in home_html
+    assert "/api/refresh" in home_html
+
+    device = app.config["DEVICE_CONFIG"]
+    device.playlist_manager.playlists.clear()
+    device.refresh_info = rt.RefreshInfo(None, None, None, None)
+    empty_html = client.get("/schedule").get_data(as_text=True)
+    assert 'id="refreshNowButton" disabled' in empty_html
+
+
+def test_api_refresh_targets_current_or_active_slide(app, monkeypatch):
+    import blueprints.playlist as playlist_module
+
+    monkeypatch.setattr(playlist_module, "_now", lambda _: _at(5, "12:00"))  # Saturday: Default is active
+    client = app.test_client()
+    task = app.config["REFRESH_TASK"]
+    device = app.config["DEVICE_CONFIG"]
+
+    # Default {}: refreshes the slide currently in refresh_info
+    res = client.post("/api/refresh", json={})
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["success"] is True
+    assert body["playlist"] == "Default"
+    assert body["plugin_id"] == "clock"
+    assert body["plugin_instance"] == "Clock"
+    assert body["display"] is True
+    action = task.manual_update.call_args[0][0]
+    assert isinstance(action, rt.PlaylistRefresh)
+    assert action.force is True and action.display is True and action.updates_display is True
+
+    # If refresh_info points to a deleted slide, fall back to active scene's current_plugin_index
+    device.refresh_info = rt.RefreshInfo("Playlist", "clock", _at(5, "11:00").isoformat(), "abc",
+                                         playlist="Default", plugin_instance="Deleted")
+    default = device.get_playlist_manager().get_playlist("Default")
+    default.current_plugin_index = 1  # Literature Clock
+    res = client.post("/api/refresh")
+    assert res.status_code == 200
+    assert res.get_json()["plugin_instance"] == "Literature Clock"
+
+    # If refresh_info is Manual Update and current_plugin_index is None or paused, use first enabled slide
+    device.refresh_info = rt.RefreshInfo("Manual Update", "clock", _at(5, "11:00").isoformat(), "abc")
+    default.current_plugin_index = None
+    assert client.post("/api/refresh", json={}).get_json()["plugin_instance"] == "Clock"
+    default.current_plugin_index = 2  # Comic (enabled=False)
+    res = client.post("/api/refresh", json={})
+    assert res.status_code == 200
+    assert res.get_json()["plugin_instance"] == "Clock"
+
+    # If no current slide and no active scene, return 400
+    default.enabled = False
+    empty = client.post("/api/refresh", json={})
+    assert empty.status_code == 400
+
+
+def test_api_refresh_explicit_plugin_id_and_background_targets(app, monkeypatch):
+    import blueprints.playlist as playlist_module
+
+    monkeypatch.setattr(playlist_module, "_now", lambda _: _at(5, "12:00"))  # Saturday: Default is active
+    client = app.test_client()
+    task = app.config["REFRESH_TASK"]
+    device = app.config["DEVICE_CONFIG"]
+
+    # Explicit target + display=False
+    res = client.post("/api/refresh", json={
+        "playlist": "Morning", "plugin_id": "weather", "name": "Weather", "display": False,
+    })
+    assert res.status_code == 200
+    body = res.get_json()
+    assert (body["playlist"], body["plugin_id"], body["plugin_instance"], body["display"]) == \
+        ("Morning", "weather", "Weather", False)
+    action = task.manual_update.call_args[0][0]
+    assert action.force is True and action.display is False and action.updates_display is False
+
+    # Aliases playlist_name / plugin_instance
+    alias = client.post("/api/refresh", json={
+        "playlist_name": "Morning", "plugin_id": "weather", "plugin_instance": "Weather",
+    })
+    assert alias.status_code == 200 and alias.get_json()["display"] is True
+
+    # plugin_id-only falls back to other scene when active scene has none
+    by_plugin = client.post("/api/refresh", json={"plugin_id": "weather"})
+    assert by_plugin.status_code == 200 and by_plugin.get_json()["playlist"] == "Morning"
+
+    # plugin_id-only prefers active scene when it has an enabled match
+    default = device.get_playlist_manager().get_playlist("Default")
+    default.add_plugin(_slide("weather", "Home Weather"))
+    preferred = client.post("/api/refresh", json={"plugin_id": "weather"})
+    assert preferred.status_code == 200
+    assert (preferred.get_json()["playlist"], preferred.get_json()["plugin_instance"]) == ("Default", "Home Weather")
+
+    # plugin_id-only falls back to a paused match if no enabled slide matches
+    paused = client.post("/api/refresh", json={"plugin_id": "comic"})
+    assert paused.status_code == 200
+    assert (paused.get_json()["playlist"], paused.get_json()["plugin_instance"]) == ("Default", "Comic")
+
+    # display=False with no target refreshes the default slide in the background
+    bg_default = client.post("/api/refresh", json={"display": False})
+    assert bg_default.status_code == 200
+    assert (bg_default.get_json()["plugin_instance"], bg_default.get_json()["display"]) == ("Clock", False)
+
+
+@pytest.mark.parametrize("payload", [
+    {"playlist": "Missing", "plugin_id": "clock", "name": "Clock"},
+    {"playlist": "Default", "plugin_id": "clock", "name": "Missing"},
+    {"playlist": "Default", "plugin_id": "clock"},
+    {"plugin_id": "nonexistent"},
+    {"plugin_id": ""},
+    {"display": "maybe"},
+    [1, 2],
+])
+def test_api_refresh_rejects_invalid_targets_with_400(app, payload):
+    response = app.test_client().post("/api/refresh", json=payload)
+    assert response.status_code == 400
+    assert "error" in response.get_json()
+
+
+def test_api_refresh_redacts_execution_errors(app):
+    app.config["REFRESH_TASK"].manual_update.side_effect = RuntimeError("https://api.example.com/feed?api_key=SECRET1")
+    response = app.test_client().post("/api/refresh", json={})
+    assert response.status_code == 500
+    error = response.get_json()["error"]
+    assert "SECRET1" not in error and "api.example.com" in error
+
+
+def test_background_refresh_saves_cache_and_timestamp_without_touching_display(app, tmp_path, monkeypatch):
+    config = app.config["DEVICE_CONFIG"]
+    old_time = _at(0, "07:00").isoformat()
+    morning = config.get_playlist_manager().get_playlist("Morning")
+    weather = morning.find_plugin("weather", "Weather")
+    recent_before = (_at(0, "08:00") - timedelta(minutes=5)).isoformat()
+    weather.latest_refresh_time = recent_before
+
+    cached_path = tmp_path / "plugins" / weather.get_image_path()
+    Image.new("RGB", (20, 20), "white").save(cached_path)
+
+    config.refresh_info = rt.RefreshInfo(
+        "Playlist", "clock", old_time, "old-hash", playlist="Default", plugin_instance="Clock",
+        screen_marked_stale=True,
+    )
+
+    calls = []
+
+    def generate_image(settings, device_config):
+        calls.append(settings)
+        return Image.new("RGB", (20, 20), "blue")
+
+    monkeypatch.setitem(PLUGIN_CLASSES, "weather", SimpleNamespace(
+        config={"id": "weather", "image_settings": []},
+        generate_image=generate_image,
+    ))
+
+    display = SimpleNamespace(display_image=MagicMock())
+    task = rt.RefreshTask(config, display)
+    task.stale_marked = True
+    task.consecutive_failures = 2
+    task._record_failure(
+        {"playlist": "Morning", "plugin_id": "weather", "plugin_instance": "Weather"},
+        RuntimeError("previous outage"),
+    )
+    assert ("weather", "Weather") in task.slide_errors()
+
+    task._refresh(rt.PlaylistRefresh(morning, weather, force=True, display=False), current_dt=_at(0, "08:00"))
+
+    assert len(calls) == 1
+    display.display_image.assert_not_called()
+    with Image.open(cached_path) as saved_img:
+        assert saved_img.getpixel((0, 0)) == (0, 0, 255)
+    assert weather.latest_refresh_time == _at(0, "08:00").isoformat()
+    assert _scenes(app)["Morning"]["plugins"][0]["latest_refresh_time"] == _at(0, "08:00").isoformat()
+    assert config.refresh_info.plugin_instance == "Clock"
+    assert config.refresh_info.image_hash == "old-hash"
+    assert config.refresh_info.refresh_time == old_time
+    assert task.stale_marked is True
+    assert task.consecutive_failures == 2
+    assert ("weather", "Weather") not in task.slide_errors()

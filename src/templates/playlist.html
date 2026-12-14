@@ -43,6 +43,7 @@
             {% if status %}<div class="now-status">{{ status }}</div>{% endif %}
             <div class="now-controls">
                 <button type="button" class="pill-button" id="nextSlideButton" {% if not active_scene %}disabled{% endif %}>Next slide ›</button>
+                <button type="button" class="pill-button pill-secondary" id="refreshNowButton" {% if not can_refresh %}disabled{% endif %}>↻ Refresh now</button>
                 <label class="cycle-control">
                     <span>Change slides every</span>
                     <select id="cycleSelect" class="form-input">
@@ -128,6 +129,7 @@
                     <span class="slide-sub">{{ slide.plugin_name }} · {{ slide.refresh_text }}{% if slide.updated %} · updated {{ slide.updated }}{% endif %}</span>
                     {% if slide.error %}<span class="slide-error" title="{{ slide.error }}">Last try failed: {{ slide.error }}</span>{% endif %}
                 </button>
+                <button type="button" class="refresh-slide-button" aria-label="Refresh {{ slide.name }} now" title="Refresh {{ slide.name }} now">↻</button>
                 <label class="switch switch-small" title="Pause or resume this slide">
                     <input type="checkbox" class="slide-toggle" {% if slide.enabled %}checked{% endif %} aria-label="Include {{ slide.name }} in the rotation">
                     <span class="switch-track"></span>
@@ -216,6 +218,7 @@
         <p class="sheet-intro" id="slideModalSub"></p>
         <div class="action-list">
             <button type="button" data-action="show">Show on the frame now</button>
+            <button type="button" data-action="refreshBg">Refresh data without changing frame</button>
             <button type="button" data-action="edit">Change what it shows</button>
             <button type="button" data-action="frequency">How often it gets new content</button>
             <button type="button" data-action="rename">Rename</button>
@@ -278,6 +281,7 @@
         "rename": url_for('playlist.rename_slide'),
         "move": url_for('playlist.move_slide'),
         "next": url_for('playlist.show_next_slide'),
+        "refresh": url_for('playlist.refresh_slide'),
         "cycle": url_for('playlist.set_cycle_interval'),
         "display": url_for('plugin.display_plugin_instance'),
         "deleteSlide": url_for('plugin.delete_plugin_instance'),
@@ -451,6 +455,11 @@
         reloadWith(result.message);
     }));
 
+    $('#refreshNowButton').addEventListener('click', event => busy(event.currentTarget, 'Refreshing…', async () => {
+        const result = await send(DATA.urls.refresh, {});
+        reloadWith(result.message);
+    }));
+
     $('#cycleSelect').addEventListener('change', event => busy(null, '', async () => {
         const result = await send(DATA.urls.cycle, { minutes: Number(event.target.value) });
         reloadWith(result.message);
@@ -563,7 +572,29 @@
               .catch(error => { box.checked = !box.checked; box.disabled = false; fail(error); });
         });
 
-        list.addEventListener('click', event => {
+        list.addEventListener('click', async event => {
+            const refreshBtn = event.target.closest('.refresh-slide-button');
+            if (refreshBtn) {
+                if (refreshBtn.disabled) return;
+                const row = refreshBtn.closest('.slide-row');
+                refreshBtn.disabled = true;
+                refreshBtn.classList.add('is-busy');
+                try {
+                    const result = await send(DATA.urls.refresh, {
+                        playlist: scene,
+                        plugin_id: row.dataset.pluginId,
+                        name: row.dataset.name,
+                        display: true,
+                    });
+                    reloadWith(result.message);
+                } catch (error) {
+                    fail(error);
+                } finally {
+                    refreshBtn.disabled = false;
+                    refreshBtn.classList.remove('is-busy');
+                }
+                return;
+            }
             const opener = event.target.closest('.slide-menu, .slide-thumb');
             if (opener) openSlideMenu(scene, opener.closest('.slide-row'));
         });
@@ -663,6 +694,10 @@
                 playlist_name: body.playlist, plugin_id: body.plugin_id, plugin_instance: body.name,
             });
             reloadWith(result.message || `Showing ${body.name}`);
+        }),
+        refreshBg: button => busy(button, 'Refreshing in background…', async () => {
+            const result = await send(DATA.urls.refresh, { ...slideBody(), display: false });
+            reloadWith(result.message);
         }),
         edit: () => { location.href = current.row.dataset.editUrl; },
         frequency: () => {
