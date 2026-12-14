@@ -82,6 +82,7 @@
         <div class="device-status" id="deviceStatus" aria-live="polite">
             <span class="status-dot" id="statusDot"></span>
             <span id="statusText">Checking status…</span>
+            <button type="button" class="status-refresh-button" id="refreshDisplayButton" title="Refresh the display now">↻ Refresh</button>
         </div>
         <ul class="status-problems" id="statusProblems" hidden></ul>
 
@@ -107,7 +108,36 @@
                 const dot = document.getElementById('statusDot');
                 const text = document.getElementById('statusText');
                 const problems = document.getElementById('statusProblems');
+                const refreshDisplayButton = document.getElementById('refreshDisplayButton');
                 let detectTimer = null;
+
+                if (refreshDisplayButton) {
+                    refreshDisplayButton.addEventListener('click', async () => {
+                        if (refreshDisplayButton.disabled) return;
+                        const original = refreshDisplayButton.textContent;
+                        refreshDisplayButton.disabled = true;
+                        refreshDisplayButton.textContent = 'Refreshing…';
+                        try {
+                            const response = await fetch('{{ url_for("playlist.refresh_slide") }}', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({}),
+                            });
+                            let result = {};
+                            try { result = await response.json(); } catch (e) { /* not JSON */ }
+                            if (!response.ok || result.success === false) {
+                                throw new Error(result.error || result.message || 'Could not refresh the display');
+                            }
+                            lastModified = null;
+                            await Promise.all([refreshImage(), loadStatus()]);
+                        } catch (error) {
+                            alert(error.message || 'Could not refresh the display');
+                        } finally {
+                            refreshDisplayButton.disabled = false;
+                            refreshDisplayButton.textContent = original;
+                        }
+                    });
+                }
 
                 function ago(seconds) {
                     if (seconds < 90) return 'just now';

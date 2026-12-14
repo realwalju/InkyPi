@@ -12,6 +12,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request, url
 from model import WEEKDAY_NAMES, normalize_days, time_to_minutes
 from refresh_task import PlaylistRefresh, in_quiet_hours
 from utils.app_utils import handle_request_files, parse_form
+from utils.redact import redact_secrets
 from utils.time_utils import calculate_seconds
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,69 @@ def _find_slide(playlist_manager, data):
     return playlist, instance
 
 
+def _default_refresh_target(device_config, now=None):
+    """Return (playlist, instance) for the current frame slide, or active scene's current/first enabled slide."""
+    playlist_manager = device_config.get_playlist_manager()
+    refresh_info = device_config.get_refresh_info()
+    if refresh_info.refresh_type == "Playlist":
+        playlist = playlist_manager.get_playlist(refresh_info.playlist)
+        instance = playlist.find_plugin(refresh_info.plugin_id, refresh_info.plugin_instance) if playlist else None
+        if instance:
+            return playlist, instance
+
+    active = playlist_manager.determine_active_playlist(now or _now(device_config))
+    if not active:
+        return None, None
+    if active.current_plugin_index is not None and 0 <= active.current_plugin_index < len(active.plugins):
+        current = active.plugins[active.current_plugin_index]
+        if current.enabled:
+            return active, current
+    enabled = active.enabled_plugins()
+    return (active, enabled[0]) if enabled else (None, None)
+
+
+def _find_slide_by_plugin(playlist_manager, plugin_id, active):
+    """Find the first enabled slide matching plugin_id (active scene first), falling back to paused."""
+    if not plugin_id:
+        return None, None
+    scenes = ([active] if active else []) + [p for p in playlist_manager.playlists if p is not active]
+    for enabled_only in (True, False):
+        for playlist in scenes:
+            for instance in playlist.plugins:
+                if instance.plugin_id == plugin_id and (instance.enabled or not enabled_only):
+                    return playlist, instance
+    return None, None
+
+
+def _resolve_refresh_target(device_config, data, now=None):
+    """Resolve an /api/refresh request payload into (playlist, instance)."""
+    playlist_manager = device_config.get_playlist_manager()
+    has_explicit = any(k in data for k in ("playlist", "playlist_name", "name", "plugin_instance"))
+    playlist_name = data.get("playlist") if "playlist" in data else data.get("playlist_name")
+    plugin_id = data.get("plugin_id")
+    instance_name = data.get("name") if "name" in data else data.get("plugin_instance")
+
+    if has_explicit:
+        return _find_slide(playlist_manager, {
+            "playlist": playlist_name,
+            "plugin_id": plugin_id,
+            "name": instance_name,
+        })
+
+    now = now or _now(device_config)
+    if "plugin_id" in data:
+        active = playlist_manager.determine_active_playlist(now)
+        playlist, instance = _find_slide_by_plugin(playlist_manager, plugin_id, active)
+        if not instance:
+            raise LookupError(f"No slide uses '{plugin_id}'" if plugin_id else "Choose a slide to refresh")
+        return playlist, instance
+
+    playlist, instance = _default_refresh_target(device_config, now)
+    if not instance:
+        raise LookupError("No scheduled slide is available to refresh")
+    return playlist, instance
+
+
 # ----------------------------------------------------------------- page
 
 @playlist_bp.route('/playlist')
@@ -327,6 +391,7 @@ def playlists():
         showing=showing,
         status=status,
         active_scene=active.name if active else None,
+        can_refresh=_default_refresh_target(device_config, now)[1] is not None,
         image_version=image_version,
         cycle_minutes=cycle_minutes,
         cycle_choices=[(m, _cycle_label(m)) for m in cycle_choices],
@@ -530,6 +595,53 @@ def show_next_slide():
     except Exception as e:
         return _error(f"Couldn't show '{instance.name}': {e}", 500)
     return jsonify({"success": True, "message": f"Showing '{instance.name}'."})
+
+
+@playlist_bp.route('/api/refresh', methods=['POST'])
+def refresh_slide():
+    """Force-refresh a scheduled slide on the frame, or update its cached data in the background."""
+    device_config = current_app.config['DEVICE_CONFIG']
+    refresh_task = current_app.config['REFRESH_TASK']
+    raw = request.get_json(silent=True)
+    if raw is None:
+        data = {}
+    elif isinstance(raw, dict):
+        data = raw
+    else:
+        return _error("Expected a JSON object")
+
+    raw_display = data.get("display")
+    if raw_display is None:
+        display = True
+    elif isinstance(raw_display, bool):
+        display = raw_display
+    elif raw_display in ("true", "on", "1", 1, "yes"):
+        display = True
+    elif raw_display in ("false", "off", "0", 0, "no"):
+        display = False
+    else:
+        return _error("'display' must be true or false")
+
+    try:
+        playlist, instance = _resolve_refresh_target(device_config, data)
+    except LookupError as e:
+        return _error(str(e))
+
+    action = PlaylistRefresh(playlist, instance, force=True, display=display)
+    try:
+        refresh_task.manual_update(action)
+    except Exception as e:
+        return _error(f"Couldn't refresh '{instance.name}': {redact_secrets(e)}", 500)
+
+    message = f"Refreshed '{instance.name}'." if display else f"Updated cached data for '{instance.name}'."
+    return jsonify({
+        "success": True,
+        "message": message,
+        "playlist": action.playlist.name,
+        "plugin_id": action.plugin_instance.plugin_id,
+        "plugin_instance": action.plugin_instance.name,
+        "display": display,
+    })
 
 
 @playlist_bp.route('/playlist/cycle', methods=['POST'])

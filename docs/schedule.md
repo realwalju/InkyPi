@@ -35,6 +35,9 @@ New slides start with no update interval, so you choose one. This avoids a paid 
 | Skip a slide for now | Turn off its switch. It stays in the scene, marked **Paused**. |
 | Take a scene out of the schedule | Turn off the switch on the scene card. |
 | Show something now | **Next slide ›** at the top, or **Show on the frame now** in a slide's **⋯** menu. |
+| Refresh now | **↻ Refresh now** at the top of the Schedule page, **↻ Refresh** on the home page, or **↻** on a slide row to fetch new content right away instead of waiting for its interval. |
+| Refresh in the background | **⋯** → **Refresh data without changing frame** to update a slide's cached picture and timestamp without changing what is on the screen. |
+| Refresh from a script or shortcut | `POST /api/refresh` with `{}` (current/active slide), `{"plugin_id": "weather"}`, or `{"playlist": "...", "plugin_id": "...", "name": "..."}`. Add `"display": false` to update only the cache. |
 | Change a slide's settings | **⋯** → **Change what it shows**. |
 | Reuse a slide elsewhere | **⋯** → **Copy to a scene** (the copy gets its own name and settings) or **Move to another scene**. |
 | Change a scene's hours or days | **Edit** on the scene card. **All day** covers midnight to midnight. |
